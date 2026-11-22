@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createPixPayment, getPixQrCode } from '@/lib/asaas'
+import { decryptApiKey } from '@/lib/encryption'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,6 +52,8 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    const apiKey = decryptApiKey(paymentAccount.api_key)
+
     // Buscar ou criar cliente no Asaas para o contato
     const { data: contact } = await supabase
       .from('wa_contacts')
@@ -71,7 +74,7 @@ export async function POST(req: NextRequest) {
       `${process.env.ASAAS_API_URL || 'https://api-sandbox.asaas.com/v3'}/customers?email=${encodeURIComponent(customerEmail)}`,
       {
         headers: {
-          access_token: paymentAccount.api_key,
+          access_token: apiKey,
           accept: 'application/json',
         },
       }
@@ -92,7 +95,7 @@ export async function POST(req: NextRequest) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            access_token: paymentAccount.api_key,
+            access_token: apiKey,
             accept: 'application/json',
           },
           body: JSON.stringify({
@@ -134,7 +137,7 @@ export async function POST(req: NextRequest) {
           ? [{ walletId: paymentAccount.wallet_id, percentualValue: 100 }]
           : undefined,
       },
-      paymentAccount.api_key
+      apiKey
     )
 
     if (!payment.id) {
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Buscar QR Code do PIX
-    const qrCode = await getPixQrCode(payment.id, paymentAccount.api_key)
+    const qrCode = await getPixQrCode(payment.id, apiKey)
 
     // Salvar registro do pagamento
     await supabase.from('wa_pix_payments').insert({

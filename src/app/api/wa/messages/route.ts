@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -45,11 +46,12 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    const admin = createAdminClient()
     const messageId = crypto.randomUUID()
     const timestamp = Date.now()
 
     // Inserir mensagem no banco
-    const { data: message, error: insertError } = await supabase
+    const { data: message, error: insertError } = await admin
       .from('wa_messages')
       .insert({
         id: messageId,
@@ -70,20 +72,46 @@ export async function POST(req: NextRequest) {
 
     if (insertError) throw insertError
 
-    // Enviar via WA Worker (em background)
-    fetch(`${WA_WORKER_URL}/api/messages/send`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${WA_WORKER_SECRET}`,
-      },
-      body: JSON.stringify({
-        sessionId: session_id,
-        to: to_jid,
-        text: messageBody,
-        media: media_url,
-      }),
-    }).catch(console.error)
+    let providerMessageId: string
+    try {
+      const response = await fetch(`${WA_WORKER_URL}/api/messages/send`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${WA_WORKER_SECRET}`,
+        },
+        body: JSON.stringify({
+          sessionId: session_id,
+          to: to_jid,
+          text: messageBody,
+          type: kind || 'text',
+          media: media_url,
+        }),
+        signal: AbortSignal.timeout(15000),
+      })
+      if (!response.ok) throw new Error(`Worker HTTP ${response.status}`)
+      const result = await response.json()
+      if (result.success !== true || typeof result.messageId !== 'string' || !result.messageId) {
+        throw new Error('Worker did not confirm the message')
+      }
+      providerMessageId = result.messageId
+    } catch (error) {
+      console.error('[WA Messages] Worker send failed:', error)
+      const { error: updateError } = await admin
+        .from('wa_messages')
+        .update({ status: 'failed' })
+        .eq('session_id', session_id)
+        .eq('id', messageId)
+      if (updateError) console.error('[WA Messages] Failed to record send error:', updateError)
+      return NextResponse.json({ error: 'O worker não confirmou o envio.' }, { status: 502 })
+    }
+
+    const { error: statusError } = await admin
+      .from('wa_messages')
+      .update({ id: providerMessageId, status: 'sent' })
+      .eq('session_id', session_id)
+      .eq('id', messageId)
+    if (statusError) console.error('[WA Messages] Failed to record confirmed send:', statusError)
 
     // Atualizar último mensagem do chat
     await supabase
@@ -95,7 +123,7 @@ export async function POST(req: NextRequest) {
       .eq('session_id', session_id)
       .eq('chat_jid', chat_jid)
 
-    return NextResponse.json({ message }, { status: 201 })
+    return NextResponse.json({ message: { ...message, id: providerMessageId, status: 'sent' } }, { status: 201 })
   } catch (error) {
     console.error('[WA Messages] POST error:', error)
     return NextResponse.json(

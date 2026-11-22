@@ -163,29 +163,77 @@ async function buildOrderBumpLinks(orderData: { includes_order_bump?: boolean; p
   return links
 }
 
-export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string, providerStatus?: string) {
-  const { data: orderData, error: orderError } = await supabase
+export async function fulfillPaidOrder(
+  supabase: SupabaseAdmin,
+  orderId: string,
+  providerStatus?: string,
+  { recoverLegacyDelivery = false } = {},
+) {
+  const now = new Date()
+  const claimUntil = new Date(now.getTime() + 10 * 60_000).toISOString()
+  const claim = { delivery_state: 'processing', delivery_claim_until: claimUntil }
+  const selection = '*, product:products(id, owner_id, name, product_type, delivery_type, delivery_url, deliverable_file_paths)'
+  let { data: orderData, error: orderError } = await supabase
     .from('orders')
     .update({
+      ...claim,
       status: 'paid',
       asaas_status: providerStatus || null,
-      paid_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      paid_at: now.toISOString(),
+      updated_at: now.toISOString(),
     })
     .eq('id', orderId)
     .in('status', ['pending', 'failed'])
-    .select(`
-      *,
-      product:products(
-        id, name, product_type, delivery_type, delivery_url, deliverable_file_paths
-      )
-    `)
-    .single()
+    .select(selection)
+    .maybeSingle()
 
-  if (orderError || !orderData) {
-    return { skipped: true, error: orderError?.message }
+  if (orderError) throw orderError
+  if (!orderData) {
+    ({ data: orderData, error: orderError } = await supabase
+      .from('orders')
+      .update({ ...claim, updated_at: now.toISOString() })
+      .eq('id', orderId)
+      .eq('status', 'paid')
+      .or([
+        'delivery_state.eq.pending',
+        `and(delivery_state.eq.processing,delivery_claim_until.lt.${now.toISOString()})`,
+        ...(recoverLegacyDelivery ? ['delivery_state.is.null'] : []),
+      ].join(','))
+      .select(selection)
+      .maybeSingle())
   }
 
+  if (orderError) throw orderError
+  if (!orderData) return { skipped: true }
+
+  const releaseDelivery = async (state: 'pending' | 'completed') => {
+    const { data, error } = await supabase.from('orders')
+      .update({ delivery_state: state, delivery_claim_until: null, updated_at: new Date().toISOString() })
+      .eq('id', orderId)
+      .eq('status', 'paid')
+      .eq('delivery_claim_until', claimUntil)
+      .select('id')
+      .maybeSingle()
+    if (error) throw error
+    return Boolean(data)
+  }
+
+  try {
+    const result = await deliverPaidOrder(supabase, orderData)
+    if (!await releaseDelivery('completed')) return { skipped: true }
+    await notifyAboutPaidOrder(supabase, orderData, result)
+    return { skipped: false, error: null }
+  } catch (error) {
+    await releaseDelivery('pending')
+    console.error('[Delivery] Order fulfillment remains pending:', orderId, error)
+    return { skipped: false, error: 'delivery_pending' }
+  }
+}
+
+type PaidOrder = Record<string, any> & { id: string; product: (Product & { owner_id: string }) | null }
+
+async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
+  const orderId = orderData.id
   const product = orderData.product as Product | null
   if (!product) {
     console.error(`[fulfillPaidOrder] Product not found for order ${orderId} — product may have been deleted`)
@@ -195,45 +243,17 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
       entity_id: orderId,
       metadata: { reason: 'product_deleted_or_missing' },
     })
-    return { skipped: false, error: 'missing_product' }
+    throw new Error('missing_product')
   }
   const { data: privateCustomer } = await supabase
     .from('order_customer_private')
     .select('customer_name, customer_email, document_number, phone')
     .eq('order_id', orderId)
-    .single()
-
-  // ── Meta CAPI (server-side) ──
-  try {
-    const trackingParams = orderData.tracking_params as Record<string, string> | null | undefined
-    const externalId = trackingParams?._fl_uid || undefined
-
-    await sendCapiEvent({
-      eventId: `order_${orderId}`,
-      eventName: 'Purchase',
-      orderId,
-      planId: orderData.plan_id,
-      productId: orderData.product_id,
-      producerId: orderData.product?.owner_id || '',
-      amount: Number(orderData.amount) || 0,
-      customerEmail: privateCustomer?.customer_email || orderData.customer_email,
-      customerPhone: privateCustomer?.phone || '',
-      customerName: privateCustomer?.customer_name || orderData.customer_name,
-      customerDocument: privateCustomer?.document_number || '',
-      clientIp: orderData.client_ip || '127.0.0.1',
-      userAgent: orderData.user_agent || 'Unknown',
-      eventSourceUrl: `${getAppUrl()}/checkout/${orderData.plan_id}`,
-      trackingParams,
-      externalId,
-    })
-  } catch (capiError) {
-    console.error('[fulfillPaidOrder] CAPI event failed:', capiError)
-  }
+    .maybeSingle()
 
   const deliveryCustomerName = privateCustomer?.customer_name || orderData.customer_name
   const deliveryCustomerEmail = privateCustomer?.customer_email || orderData.customer_email
   const appUrl = getAppUrl()
-  let platformStudentIsNew = false
   let platformAccessUrl: string | null = null
 
   if (isAccessProduct(product?.product_type)) {
@@ -253,23 +273,24 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
       })
 
       studentUserId = createdUser?.user?.id || null
-      platformStudentIsNew = Boolean(studentUserId)
 
-      if (studentUserId) {
-        setupPasswordUrl = await createStudentPasswordSetupUrl(supabase, deliveryCustomerEmail, product.id)
-      }
-    }
-
-    const accessPayload = {
-      user_id: studentUserId,
-      product_id: product.id,
-      order_id: orderId,
-      access_email: deliveryCustomerEmail,
-      granted_at: new Date().toISOString(),
     }
 
     if (studentUserId) {
-      await supabase.from('student_access').upsert(accessPayload, { onConflict: 'user_id,product_id' })
+      const { data: accessGranted, error: accessError } = await supabase.rpc('grant_paid_order_access', {
+        p_order_id: orderId,
+        p_user_id: studentUserId,
+        p_email: deliveryCustomerEmail,
+      })
+      if (accessError) throw accessError
+      if (!accessGranted) throw new Error('Order is no longer eligible for access')
+
+      const { data: student, error: studentError } = await supabase.auth.admin.getUserById(studentUserId)
+      if (studentError) throw studentError
+      if (!student.user?.last_sign_in_at) {
+        setupPasswordUrl = await createStudentPasswordSetupUrl(supabase, deliveryCustomerEmail, product.id)
+        if (!setupPasswordUrl) throw new Error('Could not create a student password link')
+      }
 
       if (product.product_type === 'mentoria') {
         const { data: existingSessions } = await supabase
@@ -303,7 +324,7 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
         }
       }
     } else {
-      console.warn(`[fulfillPaidOrder] Skipping student_access insert — no auth user found for email "${deliveryCustomerEmail}" (order ${orderId}). Order needs manual resolution.`)
+      throw new Error('Student account could not be resolved')
     }
 
     const fileLinks = product ? await buildFileLinks(product, supabase) : []
@@ -311,7 +332,7 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
     const allFileLinks = [...fileLinks, ...bumpLinks]
 
     if (setupPasswordUrl) {
-      await sendEmailWithRetry({
+      const sent = await sendEmailWithRetry({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: deliveryCustomerEmail,
         subject: `Defina sua senha para acessar "${product!.name}"`,
@@ -323,9 +344,10 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
           accessLinks: allFileLinks.length > 0 ? allFileLinks : undefined,
         }),
       }, supabase, orderId, 'student_password_setup')
-    } else if (!platformStudentIsNew && platformAccessUrl) {
+      if (!sent) throw new Error('Delivery email was not accepted')
+    } else if (platformAccessUrl) {
       const accessLinks = [{ label: 'Acessar na Flowyn', url: platformAccessUrl, isFile: false }, ...allFileLinks]
-      await sendEmailWithRetry({
+      const sent = await sendEmailWithRetry({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: deliveryCustomerEmail,
         subject: `Seu acesso a "${product!.name}" esta pronto!`,
@@ -335,6 +357,7 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
           accessLinks,
         }),
       }, supabase, orderId, 'delivery_access')
+      if (!sent) throw new Error('Delivery email was not accepted')
     }
   }
 
@@ -343,7 +366,7 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
 
     if (!hasContent) {
       console.warn('[Delivery] External product has no delivery_url or files:', { orderId, productId: product.id })
-      return { skipped: false, warning: 'no_content' }
+      throw new Error('Product has no delivery content')
     }
 
     const accessLinks: { label: string; url: string; isFile: boolean }[] = []
@@ -355,8 +378,9 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
     accessLinks.push(...await buildFileLinks(product, supabase))
     accessLinks.push(...await buildOrderBumpLinks(orderData, product, supabase))
 
+    if (accessLinks.length === 0) throw new Error('No delivery links could be generated')
     if (accessLinks.length > 0) {
-      await sendEmailWithRetry({
+      const sent = await sendEmailWithRetry({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: deliveryCustomerEmail,
         subject: `Seu acesso a "${product.name}" esta pronto!`,
@@ -366,7 +390,45 @@ export async function fulfillPaidOrder(supabase: SupabaseAdmin, orderId: string,
           accessLinks,
         }),
       }, supabase, orderId, 'delivery_access')
+      if (!sent) throw new Error('Delivery email was not accepted')
     }
+  }
+
+  return { deliveryCustomerEmail, deliveryCustomerName, privateCustomer }
+}
+
+async function notifyAboutPaidOrder(
+  supabase: SupabaseAdmin,
+  orderData: PaidOrder,
+  { deliveryCustomerEmail, deliveryCustomerName, privateCustomer }: Awaited<ReturnType<typeof deliverPaidOrder>>,
+) {
+  const orderId = orderData.id
+  const product = orderData.product
+  // ── Meta CAPI (server-side) ──
+  try {
+    const trackingParams = orderData.tracking_params as Record<string, string> | null | undefined
+    const externalId = trackingParams?._fl_uid || undefined
+
+    await sendCapiEvent({
+      eventId: `order_${orderId}`,
+      eventName: 'Purchase',
+      orderId,
+      planId: orderData.plan_id,
+      productId: orderData.product_id,
+      producerId: orderData.product?.owner_id || '',
+      amount: Number(orderData.amount) || 0,
+      customerEmail: privateCustomer?.customer_email || orderData.customer_email,
+      customerPhone: privateCustomer?.phone || '',
+      customerName: privateCustomer?.customer_name || orderData.customer_name,
+      customerDocument: privateCustomer?.document_number || '',
+      clientIp: orderData.client_ip || '127.0.0.1',
+      userAgent: orderData.user_agent || 'Unknown',
+      eventSourceUrl: `${getAppUrl()}/checkout/${orderData.plan_id}`,
+      trackingParams,
+      externalId,
+    })
+  } catch (capiError) {
+    console.error('[fulfillPaidOrder] CAPI event failed:', capiError)
   }
 
   // ── Referral commission (20% of net value, one-time per referral) ──

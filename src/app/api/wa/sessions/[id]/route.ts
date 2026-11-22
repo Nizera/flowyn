@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -128,7 +129,7 @@ export async function DELETE(
     }
 
     // Deletar do banco
-    const { error } = await supabase
+    const { error } = await createAdminClient()
       .from('wa_sessions')
       .delete()
       .eq('id', id)

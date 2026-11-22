@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,10 +76,13 @@ export async function POST(
       }
     }
 
-    await supabase
+    const { error: updateError } = await createAdminClient()
       .from('wa_sessions')
       .update({ status: 'qr_pending' })
       .eq('id', id)
+      .eq('user_id', user.id)
+      .neq('status', 'connected')
+    if (updateError) throw updateError
 
     return NextResponse.json({ status: 'qr_pending', qr })
   } catch (error) {

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized.' }, { status: 401 })
   }
 
-  let body: { order_id?: string }
+  let body: { order_id?: string; recover_legacy_delivery?: boolean }
   try {
     body = await req.json()
   } catch {
@@ -41,7 +41,16 @@ export async function POST(req: NextRequest) {
   }
 
   if (order.status === 'paid') {
-    return NextResponse.json({ message: 'Pedido ja esta pago.', order_id: orderId, status: order.status })
+    try {
+      const result = await fulfillPaidOrder(supabase, orderId, undefined, {
+        recoverLegacyDelivery: body.recover_legacy_delivery === true,
+      })
+      if (result.error) return NextResponse.json({ error: 'A entrega ainda está pendente.' }, { status: 502 })
+      return NextResponse.json({ order_id: orderId, status: order.status, action_taken: !result.skipped })
+    } catch (error) {
+      console.error('[Admin Reprocess] Delivery retry failed:', error)
+      return NextResponse.json({ error: 'A entrega ainda está pendente.' }, { status: 502 })
+    }
   }
 
   if (!order.asaas_payment_id && !order.asaas_subscription_id) {
@@ -102,13 +111,13 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await fulfillPaidOrder(supabase, orderId, paymentStatus)
+    if (result.error) return NextResponse.json({ error: 'Pagamento confirmado. A entrega ainda está pendente.' }, { status: 502 })
 
     return NextResponse.json({
       message: 'Pedido reprocessado com sucesso.',
       order_id: orderId,
       asaas_status: paymentStatus,
       action_taken: !result.skipped,
-      error: result.error || null,
     })
   } catch (error) {
     const msg = error instanceof Error ? error.message.slice(0, 300) : 'Erro desconhecido'

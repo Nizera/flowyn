@@ -109,10 +109,7 @@ export async function GET(req: NextRequest) {
           })
           .eq('id', orderId)
 
-        // Fire Purchase CAPI + fulfillment (idempotent — second call returns { skipped: true })
-        fulfillPaidOrder(supabase, orderId, payment.status).catch(err => {
-          console.error('[Checkout Status] fulfillPaidOrder failed (non-blocking):', err)
-        })
+        await fulfillPaidOrder(supabase, orderId, payment.status)
       }
       return NextResponse.json({ paid: true, status: payment.status })
     }

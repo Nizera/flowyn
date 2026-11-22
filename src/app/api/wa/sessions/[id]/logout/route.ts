@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -51,10 +52,12 @@ export async function POST(
     }
 
     // Atualizar status no banco
-    await supabase
+    const { error: updateError } = await createAdminClient()
       .from('wa_sessions')
       .update({ status: 'disconnected' })
       .eq('id', id)
+      .eq('user_id', user.id)
+    if (updateError) throw updateError
 
     return NextResponse.json({ success: true })
   } catch (error) {

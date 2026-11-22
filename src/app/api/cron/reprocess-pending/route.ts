@@ -25,12 +25,14 @@ export async function POST(request: NextRequest) {
 
   const { data: pendingOrders, error: fetchError } = await supabase
     .from('orders')
-    .select('id, product_id, asaas_payment_id')
-    .eq('status', 'pending')
-    .not('asaas_payment_id', 'is', null)
+    .select('id, product_id, asaas_payment_id, status, asaas_status')
+    .or(
+      `and(status.eq.pending,asaas_payment_id.not.is.null,created_at.gt.${maxAge}),` +
+      'and(status.eq.paid,delivery_state.eq.pending),' +
+      'and(status.eq.paid,delivery_state.eq.processing,delivery_claim_until.lt.' + new Date().toISOString() + ')'
+    )
     .lt('created_at', cutoff)
-    .gt('created_at', maxAge)
-    .order('created_at', { ascending: true })
+    .order('updated_at', { ascending: true })
     .limit(MAX_ORDERS)
 
   if (fetchError) {
@@ -49,6 +51,14 @@ export async function POST(request: NextRequest) {
 
   for (const order of pendingOrders) {
     try {
+      if (order.status === 'paid') {
+        const result = await fulfillPaidOrder(supabase, order.id, order.asaas_status ?? undefined)
+        if (result.error) failed++
+        else if (result.skipped) skipped++
+        else processed++
+        continue
+      }
+
       let apiKey = process.env.ASAAS_API_KEY
 
       if (order.product_id) {
@@ -86,7 +96,15 @@ export async function POST(request: NextRequest) {
         continue
       }
 
-      await fulfillPaidOrder(supabase, order.id, paymentStatus)
+      const result = await fulfillPaidOrder(supabase, order.id, paymentStatus)
+      if (result.error) {
+        failed++
+        continue
+      }
+      if (result.skipped) {
+        skipped++
+        continue
+      }
       processed++
 
       await supabase.from('security_audit_log').insert({
@@ -97,11 +115,12 @@ export async function POST(request: NextRequest) {
       })
     } catch (err) {
       const statusCode = (err as Error & { statusCode?: number }).statusCode
-      if (statusCode === 404) {
+      if (statusCode === 404 && order.status === 'pending') {
         await supabase
           .from('orders')
           .update({ status: 'cancelled', updated_at: new Date().toISOString() })
           .eq('id', order.id)
+          .eq('status', 'pending')
         cancelled++
         continue
       }

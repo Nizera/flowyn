@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
+import { createAdminClient } from '@/utils/supabase/admin'
 
 export const dynamic = 'force-dynamic'
 
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
     const id = crypto.randomUUID()
     const integration_token = crypto.randomUUID()
 
-    const { data: session, error } = await supabase
+    const { data: session, error } = await createAdminClient()
       .from('wa_sessions')
       .insert({
         id,
