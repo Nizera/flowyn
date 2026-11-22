@@ -115,11 +115,11 @@ async function buildFileLinks(product: Product, supabase: SupabaseAdmin) {
   return links
 }
 
-async function buildOrderBumpLinks(orderData: { includes_order_bump?: boolean; product_id?: string }, product: Product, supabase: SupabaseAdmin) {
+async function buildOrderBumpLinks(includesOrderBump: boolean | null | undefined, product: Product, supabase: SupabaseAdmin) {
   const links: { label: string; url: string; isFile: boolean }[] = []
   const failedPaths: string[] = []
 
-  if (orderData.includes_order_bump) {
+  if (includesOrderBump) {
     const { data: orderBumps } = await supabase
       .from('product_order_bumps')
       .select('file_paths')
@@ -230,7 +230,11 @@ export async function fulfillPaidOrder(
   }
 }
 
-type PaidOrder = Record<string, any> & { id: string; product: (Product & { owner_id: string }) | null }
+type PaidOrder = Record<string, any> & {
+  id: string
+  includes_order_bump?: boolean | null
+  product: (Product & { owner_id: string }) | null
+}
 
 async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
   const orderId = orderData.id
@@ -328,7 +332,7 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
     }
 
     const fileLinks = product ? await buildFileLinks(product, supabase) : []
-    const bumpLinks = product ? await buildOrderBumpLinks(orderData, product, supabase) : []
+    const bumpLinks = product ? await buildOrderBumpLinks(orderData.includes_order_bump, product, supabase) : []
     const allFileLinks = [...fileLinks, ...bumpLinks]
 
     if (setupPasswordUrl) {
@@ -376,7 +380,7 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
     }
 
     accessLinks.push(...await buildFileLinks(product, supabase))
-    accessLinks.push(...await buildOrderBumpLinks(orderData, product, supabase))
+    accessLinks.push(...await buildOrderBumpLinks(orderData.includes_order_bump, product, supabase))
 
     if (accessLinks.length === 0) throw new Error('No delivery links could be generated')
     if (accessLinks.length > 0) {
