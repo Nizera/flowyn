@@ -10,7 +10,8 @@ import { decryptApiKey } from '@/lib/encryption'
 // O script (v2):
 // 1) Injeta pixel Meta com pixel_id do produtor (se não existe)
 // 2) Fire PageView, ViewContent com event_ids para dedup pixel+CAPI
-// 3) Intercepta clicks em CTAs e fire InitiateCheckout com event_id
+// 3) Intercepta cliques em CTAs e dispara InitiateCheckout com event_id
+//    Use data-initiate-checkout="false" no script quando o checkout já envia o evento.
 // 4) Gera session_id (uuid v4) e salva em first-party cookie (_fl_sid), 30 dias
 // 5) Captura UTMs da URL atual (+ fbclid/ttclid/gclid)
 // 6) Injeta UTMs nos links de checkout
@@ -218,6 +219,8 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
   }
 
   // === CLICK INJECTION + INITIATECHECKOUT ===
+  var script = document.currentScript;
+  var TRACK_CHECKOUT_CLICK = !script || script.getAttribute("data-initiate-checkout") !== "false";
   var icFired = false;
   var CUSTOM_SELECTORS = window.__fl_checkout_selectors || null;
 
@@ -242,7 +245,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
       if (!isCheckout) return;
 
       // Fire InitiateCheckout no clique do CTA (pixel + CAPI com mesmo event_id)
-      if (window.fbq && !icFired) {
+      if (TRACK_CHECKOUT_CLICK && window.fbq && !icFired) {
         icFired = true;
         var icEid = 'ic_' + uuidv4();
         try {

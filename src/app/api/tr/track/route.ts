@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { getClientIp } from '@/lib/client-ip'
 import { sendCapiEvent } from '@/lib/meta-capi'
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
     if (fbp) trackingParams._fbp = fbp
     if (fbc) trackingParams._fbc = fbc
 
-    sendCapiEvent({
+    after(() => sendCapiEvent({
       eventId: finalEventId,
       eventName: capiEventName,
       pixelId: pixelRow.id,
@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
       externalId: external_id || undefined,
     }).catch(err => {
       console.error(`[Tracker CAPI] ${capiEventName} failed (non-blocking):`, err)
-    })
+    }))
 
     return new NextResponse(JSON.stringify({ sid: finalSessionId }), {
       status: 200,
@@ -150,6 +150,7 @@ const ALLOWED_ORIGINS = [
   'https://www.flowyn.com.br',
   'https://flowyn.com.br',
   'https://despertarnosonho.vercel.app',
+  'https://ceiadecasa.vercel.app',
   'http://localhost:3000',
 ]
 
