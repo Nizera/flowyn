@@ -161,7 +161,12 @@ export async function processWaAgentMessage(
       messages_count: (conversationContext?.messages_count || 0) + 1,
     }, { onConflict: 'session_id,chat_jid' })
 
-  return { ...llmResponse, skill_used: matchedSkill?.slug || null }
+  const { diagnostic, ...reply } = llmResponse
+  return {
+    ...reply,
+    skill_used: matchedSkill?.slug || null,
+    ...(!automatic && diagnostic ? { diagnostic } : {}),
+  }
 }
 
 function matchSkill(message: string, skills: Skill[]): Skill | null {
@@ -217,13 +222,19 @@ async function callLLM(
     skill_context?: string | null
     matched_skill?: string | null
   }
-): Promise<{ action: string; message: string; intent?: string }> {
-  if (!config.api_key) {
+): Promise<{ action: string; message: string; intent?: string; diagnostic?: {
+  provider: string; model: string; code: string; http_status?: number
+} }> {
+  function fallback(code: string, httpStatus?: number) {
     return {
       action: 'reply',
       message: config.fallback_message,
+      diagnostic: { provider: config.provider, model: config.model, code, http_status: httpStatus },
     }
   }
+
+  const apiKey = config.api_key?.trim()
+  if (!apiKey) return fallback('missing_api_key')
 
   const basePrompt = config.system_prompt || 'Você é um assistente de vendas via WhatsApp. Responda de forma friendly e objetiva em português brasileiro.'
 
@@ -259,7 +270,7 @@ Responda ao cliente seguindo fielmente as instruções acima. Seja natural e hum
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${config.api_key}`,
+        'Authorization': `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: config.model,
@@ -272,14 +283,15 @@ Responda ao cliente seguindo fielmente as instruções acima. Seja natural e hum
 
     if (!response.ok) {
       console.error('[WA Agent] LLM error:', response.status)
-      return {
-        action: 'reply',
-        message: config.fallback_message,
-      }
+      return fallback('provider_http_error', response.status)
     }
 
     const data = await response.json()
-    const reply = data.choices?.[0]?.message?.content || data.content?.[0]?.text || config.fallback_message
+    const choice = data.choices?.[0]
+    const reply = choice?.message?.content || data.content?.[0]?.text
+    if (typeof reply !== 'string' || !reply.trim()) {
+      return fallback(choice?.finish_reason === 'length' ? 'token_limit' : 'empty_provider_response')
+    }
 
     // Detectar intenção da resposta
     const intent = detectIntent(reply)
@@ -291,10 +303,8 @@ Responda ao cliente seguindo fielmente as instruções acima. Seja natural e hum
     }
   } catch (error) {
     console.error('[WA Agent] LLM call error:', error)
-    return {
-      action: 'reply',
-      message: config.fallback_message,
-    }
+    return fallback(error instanceof Error && error.name === 'TimeoutError'
+      ? 'provider_timeout' : 'provider_request_failed')
   }
 }
 
