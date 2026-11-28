@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 
+import { evolutionEnabled, endEvolutionSession } from '@/lib/wa-evolution'
+
 export const dynamic = 'force-dynamic'
 
 const WA_WORKER_URL = process.env.WA_WORKER_URL || 'http://localhost:3001'
@@ -35,7 +37,8 @@ export async function POST(
     }
 
     // Chamar WA Worker para desconectar
-    const response = await fetch(`${WA_WORKER_URL}/api/sessions/${id}/logout`, {
+    if (evolutionEnabled) await endEvolutionSession(id, 'logout')
+    const response = evolutionEnabled ? null : await fetch(`${WA_WORKER_URL}/api/sessions/${id}/logout`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -43,7 +46,7 @@ export async function POST(
       },
     })
 
-    if (!response.ok) {
+    if (response && !response.ok) {
       const errorData = await response.json().catch(() => ({ message: 'Worker error' }))
       return NextResponse.json(
         { error: errorData.message || 'Failed to logout session' },

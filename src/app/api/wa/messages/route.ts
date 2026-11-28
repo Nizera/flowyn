@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 
+import { evolutionEnabled, sendEvolutionText } from '@/lib/wa-evolution'
+
 export const dynamic = 'force-dynamic'
 
 const WA_WORKER_URL = process.env.WA_WORKER_URL || 'http://localhost:3001'
@@ -46,6 +48,9 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (evolutionEnabled && ((kind && kind !== 'text') || media_url || quoted_id)) {
+      return NextResponse.json({ error: 'A conexão Evolution aceita mensagens de texto simples.' }, { status: 400 })
+    }
     const admin = createAdminClient()
     const messageId = crypto.randomUUID()
     const timestamp = Date.now()
@@ -74,27 +79,31 @@ export async function POST(req: NextRequest) {
 
     let providerMessageId: string
     try {
-      const response = await fetch(`${WA_WORKER_URL}/api/messages/send`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${WA_WORKER_SECRET}`,
-        },
-        body: JSON.stringify({
-          sessionId: session_id,
-          to: to_jid,
-          text: messageBody,
-          type: kind || 'text',
-          media: media_url,
-        }),
-        signal: AbortSignal.timeout(15000),
-      })
-      if (!response.ok) throw new Error(`Worker HTTP ${response.status}`)
-      const result = await response.json()
-      if (result.success !== true || typeof result.messageId !== 'string' || !result.messageId) {
-        throw new Error('Worker did not confirm the message')
+      if (evolutionEnabled) {
+        providerMessageId = await sendEvolutionText(session_id, to_jid, messageBody)
+      } else {
+        const response = await fetch(`${WA_WORKER_URL}/api/messages/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${WA_WORKER_SECRET}`,
+          },
+          body: JSON.stringify({
+            sessionId: session_id,
+            to: to_jid,
+            text: messageBody,
+            type: kind || 'text',
+            media: media_url,
+          }),
+          signal: AbortSignal.timeout(15000),
+        })
+        if (!response.ok) throw new Error(`Worker HTTP ${response.status}`)
+        const result = await response.json()
+        if (result.success !== true || typeof result.messageId !== 'string' || !result.messageId) {
+          throw new Error('Worker did not confirm the message')
+        }
+        providerMessageId = result.messageId
       }
-      providerMessageId = result.messageId
     } catch (error) {
       console.error('[WA Messages] Worker send failed:', error)
       const { error: updateError } = await admin

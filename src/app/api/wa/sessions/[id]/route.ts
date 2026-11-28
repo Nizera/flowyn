@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 
+import { evolutionEnabled, endEvolutionSession } from '@/lib/wa-evolution'
+
 export const dynamic = 'force-dynamic'
 
 const WA_WORKER_URL = process.env.WA_WORKER_URL || 'http://localhost:3001'
@@ -115,9 +117,11 @@ export async function DELETE(
       return NextResponse.json({ error: 'Session not found' }, { status: 404 })
     }
 
+    if (evolutionEnabled) await endEvolutionSession(id, 'delete')
+
     // Tentar desconectar do WA Worker primeiro
     try {
-      await fetch(`${WA_WORKER_URL}/api/sessions/${id}`, {
+      if (!evolutionEnabled) await fetch(`${WA_WORKER_URL}/api/sessions/${id}`, {
         method: 'DELETE',
         headers: {
           Authorization: `Bearer ${WA_WORKER_SECRET}`,

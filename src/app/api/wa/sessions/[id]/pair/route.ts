@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 
+import { evolutionEnabled, pairEvolution } from '@/lib/wa-evolution'
+
 export const dynamic = 'force-dynamic'
 
 const WA_WORKER_URL = process.env.WA_WORKER_URL || 'http://localhost:3001'
@@ -32,6 +34,16 @@ export async function POST(
 
     if (fetchError || !session) {
       return NextResponse.json({ error: 'Session not found' }, { status: 404 })
+    }
+
+    if (evolutionEnabled) {
+      const result = await pairEvolution(id)
+      let update = createAdminClient().from('wa_sessions')
+        .update({ status: result.status }).eq('id', id).eq('user_id', user.id)
+      if (result.status === 'qr_pending') update = update.neq('status', 'connected')
+      const { error } = await update
+      if (error) throw error
+      return NextResponse.json(result)
     }
 
     if (session.status === 'connected') {

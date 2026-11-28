@@ -75,7 +75,7 @@ export default function ConnectionsPage() {
       if (response.ok) {
         const data = await response.json()
         setQrData(data.qr)
-        setQrStatus('qr_ready')
+        setQrStatus(data.status === 'connected' ? 'paired' : 'qr_ready')
       } else {
         const error = await response.json()
         setQrError(error.error || 'Erro ao gerar QR Code')
@@ -97,7 +97,12 @@ export default function ConnectionsPage() {
       if (response.ok) {
         const data = await response.json()
         setQrData(data.qr)
-        setQrStatus('qr_ready')
+        setQrStatus(data.status === 'connected' ? 'paired' : 'qr_ready')
+      }
+      else {
+        const error = await response.json()
+        setQrError(error.error || 'Erro ao atualizar QR Code')
+        setQrStatus('error')
       }
     } catch (error) {
       setQrStatus('error')

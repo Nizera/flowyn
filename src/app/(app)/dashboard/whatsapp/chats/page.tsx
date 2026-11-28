@@ -62,18 +62,18 @@ export default function ChatsPage() {
     }
   }, [filter])
 
-  const fetchMessages = useCallback(async (sessionId: string, chatJid: string) => {
-    setIsLoadingMessages(true)
+  const fetchMessages = useCallback(async (sessionId: string, chatJid: string, background = false, signal?: AbortSignal) => {
+    if (!background) setIsLoadingMessages(true)
     try {
-      const response = await fetch(`/api/wa/messages/${sessionId}/${chatJid}`)
+      const response = await fetch(`/api/wa/messages/${sessionId}/${encodeURIComponent(chatJid)}`, { signal })
       const data = await response.json()
-      if (data.messages) {
+      if (!signal?.aborted && data.messages) {
         setMessages(data.messages)
       }
     } catch (error) {
-      console.error('Error fetching messages:', error)
+      if (!signal?.aborted) console.error('Error fetching messages:', error)
     } finally {
-      setIsLoadingMessages(false)
+      if (!background && !signal?.aborted) setIsLoadingMessages(false)
     }
   }, [])
 
@@ -84,8 +84,14 @@ export default function ChatsPage() {
   }, [fetchChats])
 
   useEffect(() => {
-    if (selectedChat) {
-      fetchMessages(selectedChat.session_id, selectedChat.chat_jid)
+    if (!selectedChat) return
+    const { session_id, chat_jid } = selectedChat
+    const controller = new AbortController()
+    fetchMessages(session_id, chat_jid, false, controller.signal)
+    const timer = setInterval(() => fetchMessages(session_id, chat_jid, true, controller.signal), 5000)
+    return () => {
+      clearInterval(timer)
+      controller.abort()
     }
   }, [selectedChat, fetchMessages])
 
