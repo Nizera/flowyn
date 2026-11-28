@@ -103,8 +103,8 @@ export async function POST(req: NextRequest) {
       if (!plan) return NextResponse.json({ error: 'Selecione um plano público de pagamento único da sua conta.' }, { status: 400 })
     }
 
-    if (evolution_auto_reply === true && (!is_enabled || !api_key || api_url || !['openai', 'nvidia'].includes(provider || 'openai'))) {
-      return NextResponse.json({ error: 'Ative o agente e configure OpenAI ou NVIDIA com chave e sem URL personalizada.' }, { status: 400 })
+    if (evolution_auto_reply === true && (!is_enabled || !api_key || api_url || !['openai', 'nvidia', 'google'].includes(provider || 'openai'))) {
+      return NextResponse.json({ error: 'Ative o agente e configure OpenAI, NVIDIA ou Google com chave e sem URL personalizada.' }, { status: 400 })
     }
 
     const { data, error } = await supabase

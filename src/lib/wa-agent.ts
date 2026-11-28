@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 const PROVIDER_ENDPOINTS: Record<string, string> = {
   openai: 'https://api.openai.com/v1/chat/completions',
   anthropic: 'https://api.anthropic.com/v1/messages',
-  google: 'https://generativelanguage.googleapis.com/v1beta/models',
+  google: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
   nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
 }
 
@@ -45,7 +45,7 @@ export async function processWaAgentMessage(
     .maybeSingle()
 
   if (configError) throw configError
-  if (!config || (automatic && (!config.api_key || config.api_url || !['openai', 'nvidia'].includes(config.provider)))) {
+  if (!config || (automatic && (!config.api_key || config.api_url || !['openai', 'nvidia', 'google'].includes(config.provider)))) {
     return null
   }
 

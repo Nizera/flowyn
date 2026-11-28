@@ -29,7 +29,7 @@ interface Session {
 const PROVIDERS = [
   { value: 'openai', label: 'OpenAI', models: ['gpt-4o', 'gpt-4o-mini', 'gpt-3.5-turbo'] },
   { value: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4-20250514', 'claude-3-haiku-20240307'] },
-  { value: 'google', label: 'Google', models: ['gemini-pro', 'gemini-1.5-flash'] },
+  { value: 'google', label: 'Google', models: ['gemini-3.1-flash-lite', 'gemini-pro', 'gemini-1.5-flash'] },
   { value: 'nvidia', label: 'NVIDIA', models: ['z-ai/glm-5.2', 'z-ai/glm-5.3', 'z-ai/glm-5.3-flash'] },
   { value: 'custom', label: 'Custom', models: [] },
 ]
