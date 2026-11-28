@@ -1,6 +1,7 @@
-import { NextResponse } from 'next/server'
+import { after, NextResponse } from 'next/server'
 import { safeBearerCompare } from '@/lib/safe-bearer-compare'
-import { evolutionEnabled, evolutionSessionId } from '@/lib/wa-evolution'
+import { evolutionEnabled, evolutionSessionId, sendEvolutionText } from '@/lib/wa-evolution'
+import { processWaAgentMessage } from '@/lib/wa-agent'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 export async function POST(request: Request) {
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
 
     const supabase = createAdminClient()
     const { data: session, error } = await supabase.from('wa_sessions')
-      .select('id, allow_groups').eq('id', sessionId).maybeSingle()
+      .select('id, user_id, status, allow_groups').eq('id', sessionId).maybeSingle()
     if (error) throw error
     if (!session) return NextResponse.json({ ignored: true })
 
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
         )
         if (key?.fromMe !== false || typeof key.id !== 'string' || !jid || typeof body !== 'string') continue
         const date = Number(item.messageTimestamp)
-        const { error: writeError } = await supabase.rpc('record_wa_message', {
+        const { data: recorded, error: writeError } = await supabase.rpc('record_wa_message', {
           p_session_id: sessionId,
           p_message_id: key.id,
           p_chat_jid: jid,
@@ -55,6 +56,32 @@ export async function POST(request: Request) {
           p_timestamp: Number.isSafeInteger(date) && date > 0 ? date * (date < 1e12 ? 1000 : 1) : Date.now(),
         })
         if (writeError) throw writeError
+        if (recorded !== true || session.status !== 'connected' ||
+            process.env.EVOLUTION_AGENT_SESSION_ID !== sessionId ||
+            !jid.endsWith('@s.whatsapp.net') || !body.trim()) continue
+
+        after(async () => {
+          try {
+            const { data: chat, error: chatError } = await supabase.from('wa_chats')
+              .select('status').eq('session_id', sessionId).eq('chat_jid', jid).single()
+            if (chatError) throw chatError
+            if (chat.status === 'closed') return
+
+            const reply = await processWaAgentMessage(supabase, session.user_id, {
+              session_id: sessionId, chat_jid: jid, message: body, incoming_message_id: key.id,
+            }, true)
+            if (reply?.action !== 'reply' || typeof reply.message !== 'string' || !reply.message.trim()) return
+            const replyId = await sendEvolutionText(sessionId, jid, reply.message)
+            const { error: replyError } = await supabase.rpc('record_wa_message', {
+              p_session_id: sessionId, p_message_id: replyId, p_chat_jid: jid,
+              p_body: reply.message, p_kind: 'text', p_media_url: null,
+              p_sender_name: null, p_from_me: true, p_timestamp: Date.now(),
+            })
+            if (replyError) throw replyError
+          } catch (agentError) {
+            console.error('[WA Evolution] Agent reply failed:', agentError)
+          }
+        })
       }
     }
 

@@ -24,12 +24,13 @@ interface Skill {
 export async function processWaAgentMessage(
   supabase: SupabaseClient,
   ownerId: string,
-  { session_id, chat_jid, message, contact_name, product_id }: {
+  { session_id, chat_jid, message, contact_name, product_id, incoming_message_id }: {
     session_id: string
     chat_jid: string
     message: string
     contact_name?: string
     product_id?: string
+    incoming_message_id?: string
   },
   automatic = false,
 ) {
@@ -45,6 +46,28 @@ export async function processWaAgentMessage(
   if (configError) throw configError
   if (!config || (automatic && (!config.api_key || config.api_url || !['openai', 'nvidia'].includes(config.provider)))) {
     return null
+  }
+
+  if (automatic && process.env.EVOLUTION_AGENT_SESSION_ID === session_id &&
+      process.env.WA_AGENT_PIX_PLAN_ID && /^\s*(?:quero (?:pagar (?:no|por|via) )?pix|pagar (?:no|por|via) pix|gerar pix|pix)[.!?]?\s*$/i.test(message)) {
+    const { data: plan, error } = await supabase.from('plans')
+      .select('id, price, billing_type, product:products!inner(owner_id, is_public)')
+      .eq('id', process.env.WA_AGENT_PIX_PLAN_ID)
+      .eq('product.owner_id', ownerId)
+      .eq('product.is_public', true)
+      .maybeSingle()
+    if (error) throw error
+
+    const price = Number(plan?.price)
+    if (!plan || plan.billing_type === 'recurring' || !Number.isFinite(price) || price <= 0) {
+      return { action: 'reply', message: 'Vou precisar que um atendente confira a oferta antes de seguir com o Pix.' }
+    }
+
+    const amount = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(price)
+    return {
+      action: 'reply',
+      message: `A oferta principal está por ${amount}. Para pagar por Pix, abra https://www.flowyn.com.br/checkout/${plan.id} e preencha seus dados no checkout. O código copia e cola aparece lá. O acesso é liberado após a confirmação do pagamento.`,
+    }
   }
 
   // Buscar skills ativas
@@ -95,11 +118,25 @@ export async function processWaAgentMessage(
     }
   }
 
+  let history = conversationContext?.context?.history || []
+  if (automatic && incoming_message_id) {
+    const { data: priorMessages, error: historyError } = await supabase.from('wa_messages')
+      .select('body, is_from_me')
+      .eq('session_id', session_id).eq('chat_jid', chat_jid)
+      .eq('kind', 'text').neq('id', incoming_message_id)
+      .order('timestamp', { ascending: false }).order('id', { ascending: false }).limit(10)
+    if (historyError) throw historyError
+    history = (priorMessages || []).reverse().map(item => ({
+      role: item.is_from_me ? 'assistant' : 'user',
+      content: item.body,
+    }))
+  }
+
   // Chamar LLM com contexto das skills
   const llmResponse = await callLLM(config, {
     message,
     contact_name,
-    conversation_history: conversationContext?.context?.history || [],
+    conversation_history: history,
     skill_context: skillContents.length > 0 ? skillContents.join('\n\n---\n\n') : null,
     matched_skill: matchedSkill?.slug || null,
   })
