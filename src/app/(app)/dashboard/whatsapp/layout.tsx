@@ -59,10 +59,11 @@ export default function WhatsAppLayout({
   children: React.ReactNode
 }) {
   const pathname = usePathname()
+  const isChat = pathname === '/dashboard/whatsapp/chats'
   const [sidebarOpen, setSidebarOpen] = useState(true)
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] overflow-hidden">
+    <div className={cn("flex min-w-0", isChat && "h-[calc(100dvh-4rem)] overflow-hidden")}>
       <aside
         className={cn(
           'w-56 border-r border-zinc-800 bg-zinc-900/50 flex-shrink-0 transition-all duration-200',
@@ -91,9 +92,9 @@ export default function WhatsAppLayout({
         </nav>
       </aside>
 
-      <main className="flex-1 overflow-hidden">
+      <section className={cn("min-w-0 flex-1", isChat && "overflow-hidden")}>
         {children}
-      </main>
+      </section>
     </div>
   )
 }
