@@ -73,13 +73,21 @@ export default function AgentConfigPage() {
       if (!response.ok) throw new Error(data.error || 'Falha ao carregar a configuração.')
       setPlans(data.plans || [])
       if (data.config) {
-        setConfig(data.config)
+        const provider = PROVIDERS.find(option => option.value === data.config.provider)
+        const models = provider?.models
+        const model = models?.length && !models.includes(data.config.model)
+          ? models[0]
+          : data.config.model
+        setConfig({ ...data.config, model })
+        if (model !== data.config.model) {
+          setSaveFeedback({ message: 'O modelo anterior não pertence ao provedor selecionado. Salve a configuração para aplicar o novo modelo.', error: true })
+        }
       } else {
         setConfig({
           session_id: selectedSessionId,
           is_enabled: false,
           provider: 'openai',
-          model: 'gpt-4o',
+          model: PROVIDERS[0].models[0],
           max_tokens: 1024,
           temperature: 0.7,
           fallback_message: 'Desculpe, não consegui processar. Um atendente humano irá ajudá-lo.',
@@ -237,7 +245,18 @@ export default function AgentConfigPage() {
               <label className="text-xs text-zinc-400 mb-1 block">Provedor</label>
               <select
                 value={config.provider || 'openai'}
-                onChange={(e) => setConfig({ ...config, provider: e.target.value })}
+                onChange={e => {
+                  const provider = PROVIDERS.find(option => option.value === e.target.value)
+                  if (!provider) return
+                  setConfig(current => ({
+                    ...current,
+                    provider: provider.value,
+                    model: provider.models[0] || '',
+                    api_key: null,
+                    api_url: null,
+                  }))
+                  setTestResult('')
+                }}
                 className="w-full px-3 py-2 bg-zinc-700 text-zinc-100 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
               >
                 {PROVIDERS.map((p) => (
