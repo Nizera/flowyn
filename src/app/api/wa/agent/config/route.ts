@@ -32,7 +32,13 @@ export async function GET(req: NextRequest) {
 
     if (error && error.code !== 'PGRST116') throw error
 
-    return NextResponse.json({ config: data || null })
+    const { data: plans, error: plansError } = await supabase.from('plans')
+      .select('id, name, price, product:products!inner(name, owner_id, is_public)')
+      .eq('product.owner_id', user.id).eq('product.is_public', true)
+      .neq('billing_type', 'recurring').gt('price', 0).order('name')
+    if (plansError) throw plansError
+
+    return NextResponse.json({ config: data || null, plans })
   } catch (error) {
     console.error('[WA Agent Config] GET error:', error)
     return NextResponse.json(
@@ -65,6 +71,8 @@ export async function POST(req: NextRequest) {
       temperature,
       fallback_message,
       human_handoff_message,
+      checkout_plan_id,
+      evolution_auto_reply,
     } = body
 
     if (!session_id) {
@@ -86,10 +94,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Session not found' }, { status: 404 })
     }
 
+    if (checkout_plan_id != null) {
+      const { data: plan, error: planError } = await supabase.from('plans')
+        .select('id, product:products!inner(owner_id, is_public)')
+        .eq('id', checkout_plan_id).eq('product.owner_id', user.id)
+        .eq('product.is_public', true).neq('billing_type', 'recurring').gt('price', 0).maybeSingle()
+      if (planError) throw planError
+      if (!plan) return NextResponse.json({ error: 'Selecione um plano público de pagamento único da sua conta.' }, { status: 400 })
+    }
+
+    if (evolution_auto_reply === true && (!is_enabled || !api_key || api_url || !['openai', 'nvidia'].includes(provider || 'openai'))) {
+      return NextResponse.json({ error: 'Ative o agente e configure OpenAI ou NVIDIA com chave e sem URL personalizada.' }, { status: 400 })
+    }
+
     const { data, error } = await supabase
       .from('wa_agent_configs')
       .upsert({
         user_id: user.id,
+        ...(checkout_plan_id !== undefined ? { checkout_plan_id } : {}),
+        ...(evolution_auto_reply !== undefined ? { evolution_auto_reply: evolution_auto_reply === true } : {}),
         session_id,
         is_enabled: is_enabled ?? false,
         provider: provider || 'openai',

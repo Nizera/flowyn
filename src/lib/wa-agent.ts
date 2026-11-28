@@ -33,6 +33,7 @@ export async function processWaAgentMessage(
     incoming_message_id?: string
   },
   automatic = false,
+  evolution = false,
 ) {
   // Buscar config do agente
   const { data: config, error: configError } = await supabase
@@ -48,25 +49,33 @@ export async function processWaAgentMessage(
     return null
   }
 
-  if (automatic && process.env.EVOLUTION_AGENT_SESSION_ID === session_id &&
-      process.env.WA_AGENT_PIX_PLAN_ID && /^\s*(?:quero (?:pagar (?:no|por|via) )?pix|pagar (?:no|por|via) pix|gerar pix|pix)[.!?]?\s*$/i.test(message)) {
+  if (evolution && config.evolution_auto_reply !== true) return null
+
+  const wantsPix = /^\s*(?:quero (?:pagar (?:no|por|via) )?pix|pagar (?:no|por|via) pix|gerar pix|pix)[.!?]?\s*$/i.test(message)
+  let offerContext: string | null = null
+  if (config.checkout_plan_id) {
     const { data: plan, error } = await supabase.from('plans')
-      .select('id, price, billing_type, product:products!inner(owner_id, is_public)')
-      .eq('id', process.env.WA_AGENT_PIX_PLAN_ID)
+      .select('id, price, billing_type, name, product:products!inner(name, description, owner_id, is_public)')
+      .eq('id', config.checkout_plan_id)
       .eq('product.owner_id', ownerId)
       .eq('product.is_public', true)
       .maybeSingle()
     if (error) throw error
 
     const price = Number(plan?.price)
-    if (!plan || plan.billing_type === 'recurring' || !Number.isFinite(price) || price <= 0) {
+    if (plan && plan.billing_type !== 'recurring' && Number.isFinite(price) && price > 0) {
+      const product = Array.isArray(plan.product) ? plan.product[0] : plan.product
+      const amount = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(price)
+      const checkout = `https://www.flowyn.com.br/checkout/${plan.id}`
+      if (wantsPix) {
+        return {
+          action: 'reply',
+          message: `A oferta está por ${amount}. Para pagar por Pix, abra ${checkout} e preencha seus dados. O código copia e cola aparece no checkout. O acesso é liberado após a confirmação do pagamento.`,
+        }
+      }
+      offerContext = `Oferta vinculada: ${product?.name || plan.name}. Plano: ${plan.name}. Preço: ${amount}. Checkout: ${checkout}. ${product?.description || ''}`
+    } else if (wantsPix) {
       return { action: 'reply', message: 'Vou precisar que um atendente confira a oferta antes de seguir com o Pix.' }
-    }
-
-    const amount = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(price)
-    return {
-      action: 'reply',
-      message: `A oferta principal está por ${amount}. Para pagar por Pix, abra https://www.flowyn.com.br/checkout/${plan.id} e preencha seus dados no checkout. O código copia e cola aparece lá. O acesso é liberado após a confirmação do pagamento.`,
     }
   }
 
@@ -90,7 +99,7 @@ export async function processWaAgentMessage(
   const matchedSkill = matchSkill(message, skills || [])
 
   // Coletar markdown de todas as skills relevantes (matched +始终激活的 skills)
-  const skillContents: string[] = []
+  const skillContents: string[] = offerContext ? [offerContext] : []
   if (matchedSkill?.content) {
     skillContents.push(`## Skill Ativa: ${matchedSkill.name}\n\n${matchedSkill.content}`)
   }

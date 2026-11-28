@@ -57,7 +57,6 @@ export async function POST(request: Request) {
         })
         if (writeError) throw writeError
         if (recorded !== true || session.status !== 'connected' ||
-            process.env.EVOLUTION_AGENT_SESSION_ID !== sessionId ||
             !jid.endsWith('@s.whatsapp.net') || !body.trim()) continue
 
         after(async () => {
@@ -69,7 +68,7 @@ export async function POST(request: Request) {
 
             const reply = await processWaAgentMessage(supabase, session.user_id, {
               session_id: sessionId, chat_jid: jid, message: body, incoming_message_id: key.id,
-            }, true)
+            }, true, true)
             if (reply?.action !== 'reply' || typeof reply.message !== 'string' || !reply.message.trim()) return
             const replyId = await sendEvolutionText(sessionId, jid, reply.message)
             const { error: replyError } = await supabase.rpc('record_wa_message', {

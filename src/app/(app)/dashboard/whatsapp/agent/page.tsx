@@ -7,6 +7,8 @@ interface AgentConfig {
   id?: string
   session_id: string
   is_enabled: boolean
+  checkout_plan_id?: string | null
+  evolution_auto_reply?: boolean
   provider: string
   api_key: string | null
   model: string
@@ -33,6 +35,10 @@ const PROVIDERS = [
 ]
 
 export default function AgentConfigPage() {
+  const [saveFeedback, setSaveFeedback] = useState<{ message: string; error: boolean } | null>(null)
+  const [plans, setPlans] = useState<Array<{
+    id: string; name: string; price: number; product: { name: string }
+  }>>([])
   const [sessions, setSessions] = useState<Session[]>([])
   const [selectedSessionId, setSelectedSessionId] = useState('')
   const [config, setConfig] = useState<Partial<AgentConfig>>({})
@@ -57,12 +63,15 @@ export default function AgentConfigPage() {
     }
   }, [])
 
-  const fetchConfig = useCallback(async () => {
+  const fetchConfig = useCallback(async (signal: AbortSignal) => {
     if (!selectedSessionId) return
 
     try {
-      const response = await fetch(`/api/wa/agent/config?session_id=${selectedSessionId}`)
+      const response = await fetch(`/api/wa/agent/config?session_id=${selectedSessionId}`, { signal })
       const data = await response.json()
+      if (signal.aborted) return
+      if (!response.ok) throw new Error(data.error || 'Falha ao carregar a configuração.')
+      setPlans(data.plans || [])
       if (data.config) {
         setConfig(data.config)
       } else {
@@ -78,7 +87,7 @@ export default function AgentConfigPage() {
         })
       }
     } catch (error) {
-      console.error('Error fetching config:', error)
+      if (!signal.aborted) setSaveFeedback({ message: 'Falha ao carregar a configuração.', error: true })
     }
   }, [selectedSessionId])
 
@@ -87,13 +96,16 @@ export default function AgentConfigPage() {
   }, [fetchSessions])
 
   useEffect(() => {
-    fetchConfig()
+    const controller = new AbortController()
+    void fetchConfig(controller.signal)
+    return () => controller.abort()
   }, [fetchConfig])
 
   const handleSave = async () => {
-    if (!selectedSessionId) return
+    if (!selectedSessionId || config.session_id !== selectedSessionId) return
 
     setSaving(true)
+    setSaveFeedback(null)
     try {
       const response = await fetch('/api/wa/agent/config', {
         method: 'POST',
@@ -101,13 +113,13 @@ export default function AgentConfigPage() {
         body: JSON.stringify({ ...config, session_id: selectedSessionId }),
       })
 
-      if (response.ok) {
-        const data = await response.json()
-        setConfig(data.config)
-        alert('Configuração salva!')
-      }
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || 'Falha ao salvar.')
+      setConfig(data.config)
+      setSaveFeedback({ message: 'Configuração salva.', error: false })
     } catch (error) {
       console.error('Error saving config:', error)
+      setSaveFeedback({ message: error instanceof Error ? error.message : 'Não foi possível salvar a configuração.', error: true })
     } finally {
       setSaving(false)
     }
@@ -142,6 +154,11 @@ export default function AgentConfigPage() {
 
   return (
     <div className="max-w-3xl mx-auto p-6">
+      {saveFeedback && (
+        <p role={saveFeedback.error ? 'alert' : 'status'} className={`mb-4 text-sm ${saveFeedback.error ? 'text-red-400' : 'text-emerald-400'}`}>
+          {saveFeedback.message}
+        </p>
+      )}
       <div className="flex items-center gap-3 mb-6">
         <Bot className="w-8 h-8 text-emerald-500" />
         <div>
@@ -154,7 +171,14 @@ export default function AgentConfigPage() {
         <label className="text-sm text-zinc-400 mb-2 block">Conexão WhatsApp</label>
         <select
           value={selectedSessionId}
-          onChange={(e) => setSelectedSessionId(e.target.value)}
+          disabled={saving}
+          onChange={e => {
+            setConfig({})
+            setPlans([])
+            setSaveFeedback(null)
+            setTestResult('')
+            setSelectedSessionId(e.target.value)
+          }}
           className="w-full px-3 py-2 bg-zinc-800 text-zinc-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
         >
           {sessions.map((session) => (
@@ -165,7 +189,28 @@ export default function AgentConfigPage() {
         </select>
       </div>
 
-      <div className="space-y-6">
+      <fieldset disabled={!selectedSessionId || config.session_id !== selectedSessionId || saving} className="min-w-0 space-y-6">
+        <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-800/50 p-4">
+          <label htmlFor="wa-agent-plan" className="block font-medium">Produto e plano para checkout Pix</label>
+          <select id="wa-agent-plan" value={config.checkout_plan_id || ''}
+            onChange={e => setConfig(current => ({ ...current, checkout_plan_id: e.target.value || null }))}
+            className="w-full rounded-lg bg-zinc-700 px-3 py-2 text-zinc-100">
+            <option value="">Sem oferta vinculada</option>
+            {config.checkout_plan_id && !plans.some(plan => plan.id === config.checkout_plan_id) && (
+              <option value={config.checkout_plan_id} disabled>Oferta vinculada indisponível</option>
+            )}
+            {plans.map(plan => (
+              <option key={plan.id} value={plan.id}>
+                {plan.product.name} · {plan.name} · {Number(plan.price).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+              </option>
+            ))}
+          </select>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={config.evolution_auto_reply === true}
+              onChange={e => setConfig(current => ({ ...current, evolution_auto_reply: e.target.checked }))} />
+            Responder automaticamente pelo WhatsApp
+          </label>
+        </div>
         <div className="p-4 bg-zinc-800/50 border border-zinc-800 rounded-xl">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-medium text-zinc-100">Ativar Agente</h3>
@@ -352,7 +397,7 @@ export default function AgentConfigPage() {
             </pre>
           )}
         </div>
-      </div>
+      </fieldset>
     </div>
   )
 }
