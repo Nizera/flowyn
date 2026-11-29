@@ -22,7 +22,6 @@ import {
   Trophy,
   Users,
   Wallet,
-  Webhook,
   type LucideIcon,
 } from 'lucide-react'
 import { ThemeToggle } from './ThemeToggle'
@@ -63,7 +62,6 @@ const sections: { label: string; items: NavItem[] }[] = [
     items: [
       { href: '/dashboard/pixels', label: 'Pixels', icon: ScanLine },
       { href: '/dashboard/settings/payments', label: 'Pagamentos', icon: CreditCard },
-      { href: '/dashboard/settings/webhooks', label: 'Webhooks', icon: Webhook },
       { href: '/dashboard/settings/subscription', label: 'Assinatura', icon: BadgeCheck },
       { href: '/dashboard/settings/profile', label: 'Minha Conta', icon: Settings },
     ],
