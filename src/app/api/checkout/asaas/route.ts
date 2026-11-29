@@ -7,6 +7,7 @@ import { isValidCardExpiry, isValidCardNumber, isValidCpfCnpj, isValidEmail, isV
 import { hashIdentifier } from '@/lib/hash'
 import { decryptApiKey } from '@/lib/encryption'
 import { getClientIp } from '@/lib/client-ip'
+import { registerWaOrderNotice } from '@/lib/wa-order-notices'
 import { verifyOrigin } from '@/lib/csrf'
 
 type PlanProduct = {
@@ -320,6 +321,14 @@ export async function POST(req: NextRequest) {
           const producerUsesMainWallet = !mainWalletId || sameWallet(producerAccount?.wallet_id, mainWalletId)
           return producerUsesMainWallet ? [] : [{ walletId: producerAccount!.wallet_id!, percentualValue: 100 }]
         })()
+
+    if (billingType === 'PIX' && plan.billing_type !== 'recurring' && body.wa_checkout_ref) {
+      try {
+        await registerWaOrderNotice(supabase, body.wa_checkout_ref, order.id, plan.id, product.owner_id, customerPhone)
+      } catch (error) {
+        console.error('[WA Checkout] Could not link order to WhatsApp:', order.id)
+      }
+    }
 
     step = 'pix_payment'
 

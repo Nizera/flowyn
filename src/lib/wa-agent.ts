@@ -53,6 +53,7 @@ export async function processWaAgentMessage(
 
   const wantsPix = /^\s*(?:quero (?:pagar (?:no|por|via) )?pix|pagar (?:no|por|via) pix|gerar pix|pix)[.!?]?\s*$/i.test(message)
   let offerContext: string | null = null
+  let checkoutPlanId: string | undefined
   if (config.checkout_plan_id) {
     const { data: plan, error } = await supabase.from('plans')
       .select('id, price, billing_type, name, product:products!inner(name, description, owner_id, is_public)')
@@ -67,9 +68,11 @@ export async function processWaAgentMessage(
       const product = Array.isArray(plan.product) ? plan.product[0] : plan.product
       const amount = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(price)
       const checkout = `https://www.flowyn.com.br/checkout/${plan.id}`
+      checkoutPlanId = plan.id
       if (wantsPix) {
         return {
           action: 'reply',
+          checkout_plan_id: checkoutPlanId,
           message: `A oferta está por ${amount}. Para pagar por Pix, abra ${checkout} e preencha seus dados. O código copia e cola aparece no checkout. O acesso é liberado após a confirmação do pagamento.`,
         }
       }
@@ -164,6 +167,7 @@ export async function processWaAgentMessage(
   const { diagnostic, ...reply } = llmResponse
   return {
     ...reply,
+    checkout_plan_id: checkoutPlanId,
     skill_used: matchedSkill?.slug || null,
     ...(!automatic && diagnostic ? { diagnostic } : {}),
   }

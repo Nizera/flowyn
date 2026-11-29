@@ -1,3 +1,4 @@
+import { sendWaOrderNotice } from '@/lib/wa-order-notices'
 import 'server-only'
 import { getResendClient } from '@/lib/resend'
 import { deliveryEmail, studentPasswordEmail } from '@/lib/email-templates'
@@ -221,6 +222,9 @@ export async function fulfillPaidOrder(
   try {
     const result = await deliverPaidOrder(supabase, orderData)
     if (!await releaseDelivery('completed')) return { skipped: true }
+    await sendWaOrderNotice(supabase, orderId).catch(() => {
+      console.error('[WA Checkout] Could not send delivery notice:', orderId)
+    })
     await notifyAboutPaidOrder(supabase, orderData, result)
     return { skipped: false, error: null }
   } catch (error) {

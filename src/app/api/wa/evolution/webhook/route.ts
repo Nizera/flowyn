@@ -1,6 +1,7 @@
 import { after, NextResponse } from 'next/server'
 import { safeBearerCompare } from '@/lib/safe-bearer-compare'
 import { evolutionEnabled, evolutionSessionId, sendEvolutionText } from '@/lib/wa-evolution'
+import { linkWaCheckout } from '@/lib/wa-order-notices'
 import { processWaAgentMessage } from '@/lib/wa-agent'
 import { createAdminClient } from '@/utils/supabase/admin'
 
@@ -70,10 +71,13 @@ export async function POST(request: Request) {
               session_id: sessionId, chat_jid: jid, message: body, incoming_message_id: key.id,
             }, true, true)
             if (reply?.action !== 'reply' || typeof reply.message !== 'string' || !reply.message.trim()) return
-            const replyId = await sendEvolutionText(sessionId, jid, reply.message)
+            const outgoingBody = reply.checkout_plan_id
+              ? await linkWaCheckout(supabase, reply.message, reply.checkout_plan_id, sessionId, jid)
+              : reply.message
+            const replyId = await sendEvolutionText(sessionId, jid, outgoingBody)
             const { error: replyError } = await supabase.rpc('record_wa_message', {
               p_session_id: sessionId, p_message_id: replyId, p_chat_jid: jid,
-              p_body: reply.message, p_kind: 'text', p_media_url: null,
+              p_body: outgoingBody, p_kind: 'text', p_media_url: null,
               p_sender_name: null, p_from_me: true, p_timestamp: Date.now(),
             })
             if (replyError) throw replyError

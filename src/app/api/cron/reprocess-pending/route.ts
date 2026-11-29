@@ -3,6 +3,7 @@ import { createAdminClient } from '@/utils/supabase/admin'
 import { retrievePayment } from '@/lib/asaas'
 import { decryptApiKey } from '@/lib/encryption'
 import { fulfillPaidOrder } from '@/lib/order-fulfillment'
+import { retryWaOrderNotices } from '@/lib/wa-order-notices'
 import { safeBearerCompare } from '@/lib/safe-bearer-compare'
 
 export const dynamic = 'force-dynamic'
@@ -20,6 +21,7 @@ export async function POST(request: NextRequest) {
   }
 
   const supabase = createAdminClient()
+  await retryWaOrderNotices(supabase).catch(() => console.error('[WA Checkout] Notice queue unavailable'))
   const cutoff = new Date(Date.now() - STALE_MINUTES * 60 * 1000).toISOString()
   const maxAge = new Date(Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000).toISOString()
 

@@ -283,6 +283,7 @@ export function CheckoutForm({
         add_order_bump: selectedBumpIds.size > 0,
         selected_order_bump_ids: Array.from(selectedBumpIds),
         billing_type: paymentMethod === 'pix' ? 'PIX' : 'CREDIT_CARD',
+        wa_checkout_ref: new URLSearchParams(window.location.search).get('wa_ref'),
         tracking_params: trackingParams,
         installment_count: showInstallments && installmentCount > 1 ? installmentCount : undefined,
       }
