@@ -131,7 +131,7 @@ export default async function CheckoutPage(props: CheckoutPageProps) {
 
   return (
     <div className="force-light min-h-screen" style={{ backgroundColor: checkoutConfig.backgroundColor }}>
-      {!isPreviewMode && <PixelScripts pixels={allPixels} />}
+      {!isPreviewMode && <PixelScripts pixels={allPixels} planId={plan.id} productId={product.id} value={Number(plan.price) || undefined} />}
 
       {checkoutConfig.blocks.urgency && checkoutConfig.urgencyPhrases.length > 0 && (
         <UrgencyCarousel phrases={checkoutConfig.urgencyPhrases} primaryColor={checkoutConfig.urgencyBarColor} />
@@ -194,6 +194,7 @@ export default async function CheckoutPage(props: CheckoutPageProps) {
                 </div>
               <CheckoutForm
                 planId={plan.id}
+                productId={product.id}
                 amount={plan.price}
                 primaryColor={checkoutConfig.primaryColor}
                 previewMode={isPreviewMode}

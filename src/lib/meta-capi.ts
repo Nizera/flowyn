@@ -26,6 +26,8 @@ export interface CapiEventData {
   eventSourceUrl: string
   trackingParams?: Record<string, string> | null
   externalId?: string                // ID anônimo persistente (_fl_uid) para Advanced Matching
+  value?: number                     // Valor do plano/produto (eventos de funil)
+  currency?: string                  // Moeda do valor (padrão BRL)
 }
 
 // Dados específicos do evento Purchase (extende o base)
@@ -122,9 +124,13 @@ async function resolveCapiAccessToken(
 async function resolvePixel(
   supabase: ReturnType<typeof createAdminClient>,
   planId?: string,
-  pixelIdOverride?: string
+  pixelIdOverride?: string,
+  producerId?: string
 ) {
-  // Se pixelId foi passado diretamente, usa ele
+  // Se pixelId foi passado diretamente, usa ele. Aceita tanto o UUID interno
+  // da linha em `pixels` quanto o ID Meta do pixel (o checkout envia o ID
+  // Meta, que fica criptografado na coluna pixel_id — por isso a comparação
+  // precisa descriptografar as linhas ativas do produtor).
   if (pixelIdOverride) {
     const { data: pixel } = await supabase
       .from('pixels')
@@ -135,24 +141,34 @@ async function resolvePixel(
     if (pixel?.is_active && pixel.platform === 'meta') {
       return pixel
     }
+
+    let query = supabase
+      .from('pixels')
+      .select('id, pixel_id, platform, is_active, capi_access_token')
+      .eq('platform', 'meta')
+      .eq('is_active', true)
+    if (producerId) query = query.eq('user_id', producerId)
+    const { data: candidates } = await query.limit(50)
+    const match = (candidates ?? []).find(
+      (candidate) => decryptApiKey(candidate.pixel_id) === pixelIdOverride
+    )
+    if (match) return match
   }
 
-  // Resolve via plan_pixels
+  // Resolve via plan_pixels (pode haver mais de um pixel por plano)
   if (planId) {
-    const { data: planPixel } = await supabase
+    const { data: planPixels } = await supabase
       .from('plan_pixels')
       .select('pixel:pixels(id, pixel_id, platform, is_active, capi_access_token)')
       .eq('plan_id', planId)
-      .maybeSingle()
+      .limit(10)
 
-    const pixelRow = (() => {
+    for (const planPixel of planPixels ?? []) {
       const raw = planPixel?.pixel
-      if (!raw) return null
-      return Array.isArray(raw) ? raw[0] : raw
-    })()
-
-    if (pixelRow?.is_active && pixelRow.platform === 'meta') {
-      return pixelRow
+      const pixelRow = Array.isArray(raw) ? raw[0] : raw
+      if (pixelRow?.is_active && pixelRow.platform === 'meta') {
+        return pixelRow
+      }
     }
   }
 
@@ -169,7 +185,7 @@ async function resolvePixel(
 export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   const supabase = createAdminClient()
 
-  const pixelRow = await resolvePixel(supabase, data.planId, data.pixelId)
+  const pixelRow = await resolvePixel(supabase, data.planId, data.pixelId, data.producerId)
 
   if (!pixelRow) {
     console.warn(`[Meta CAPI] No active Meta pixel linked to this event — skipping`)
@@ -229,6 +245,9 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   if (data.trackingParams?._fbp) userData.fbp = data.trackingParams._fbp
   if (data.trackingParams?._fbc) {
     userData.fbc = data.trackingParams._fbc
+  } else if (data.trackingParams?.fbclid) {
+    // Monta o _fbc a partir do fbclid quando o cookie não chegou até aqui
+    userData.fbc = `fb.1.${Date.now()}.${data.trackingParams.fbclid}`
   }
 
   // External ID para Advanced Matching (melhora matching em ~15%)
@@ -237,13 +256,20 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   // Monta custom_data
   const customData: Record<string, unknown> = {}
 
-  // Purchase tem dados monetários
+  // Produto e dados monetários (funil e Purchase)
+  if (data.productId) {
+    customData.content_ids = [data.productId]
+    customData.content_type = 'product'
+  }
   if (data.eventName === 'Purchase' && 'amount' in data) {
     const purchaseData = data as CapiOrderData
     customData.value = purchaseData.amount
     customData.currency = 'BRL'
     customData.order_id = purchaseData.orderId
     customData.content_type = 'product'
+  } else if (typeof data.value === 'number' && Number.isFinite(data.value) && data.value > 0) {
+    customData.value = data.value
+    customData.currency = data.currency || 'BRL'
   }
 
   // UTMs para matching avançado
