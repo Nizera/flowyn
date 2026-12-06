@@ -37,8 +37,8 @@ export default async function CheckoutPage(props: CheckoutPageProps) {
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
         <div className="max-w-md rounded-3xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-50 text-2xl text-red-600">!</div>
-          <h1 className="text-2xl font-black text-slate-950">Plano nao encontrado</h1>
-          <p className="mt-2 text-sm leading-6 text-slate-500">O link de checkout que voce acessou nao e valido ou o plano foi removido.</p>
+          <h1 className="text-2xl font-black text-slate-950">Plano não encontrado</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-500">O link de checkout que você acessou não é válido ou o plano foi removido.</p>
         </div>
       </div>
     )
@@ -102,7 +102,7 @@ export default async function CheckoutPage(props: CheckoutPageProps) {
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
         <div className="max-w-md rounded-3xl bg-white p-10 text-center shadow-sm ring-1 ring-slate-200">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-50 text-2xl font-black text-amber-600">!</div>
-          <h1 className="text-2xl font-black text-slate-950">Checkout temporariamente indisponivel</h1>
+          <h1 className="text-2xl font-black text-slate-950">Checkout temporariamente indisponível</h1>
           <p className="mt-2 text-sm leading-6 text-slate-500">Este produto esta pausado enquanto o produtor regulariza o acesso a plataforma.</p>
         </div>
       </div>

@@ -246,7 +246,7 @@ export function CheckoutForm({
       const data = await response.json()
 
       if (!response.ok) {
-        if (showPendingMessage) setPaymentStatusMessage(data.error || 'Nao foi possivel verificar o pagamento agora.')
+        if (showPendingMessage) setPaymentStatusMessage(data.error || 'Não foi possível verificar o pagamento agora.')
         return
       }
 
@@ -258,9 +258,9 @@ export function CheckoutForm({
       }
 
       if (data.failed) {
-        setPaymentStatusMessage('O pagamento nao foi concluido. Gere uma nova cobranca ou escolha outra forma de pagamento.')
+        setPaymentStatusMessage('O pagamento não foi concluído. Gere uma nova cobrança ou escolha outra forma de pagamento.')
       } else if (showPendingMessage) {
-        setPaymentStatusMessage('Pagamento ainda aguardando confirmacao do Asaas.')
+        setPaymentStatusMessage('Pagamento ainda aguardando confirmação do Asaas.')
       }
     } catch {
       if (showPendingMessage) setPaymentStatusMessage('Falha ao consultar o pagamento. Tente novamente em instantes.')
@@ -284,7 +284,7 @@ export function CheckoutForm({
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (previewMode) {
-      setError('Preview do checkout: nenhum pagamento sera processado.')
+      setError('Preview do checkout: nenhum pagamento será processado.')
       return
     }
     setLoading(true)
@@ -346,14 +346,14 @@ export function CheckoutForm({
         setPixPaymentId(data.order_id || null)
         setPixInvoiceUrl(invoiceUrl)
         if (!qrCode && !invoiceUrl) {
-          setError('A cobranca Pix foi criada, mas o QR Code ainda nao ficou disponivel. Tente novamente em instantes.')
+          setError('A cobrança Pix foi criada, mas o QR Code ainda não ficou disponível. Tente novamente em instantes.')
         }
         setLoading(false)
         return
       }
 
       if (!data.success) {
-        setError(data.error || 'Pagamento nao aprovado. Confira os dados e tente novamente.')
+        setError(data.error || 'Pagamento não aprovado. Confira os dados e tente novamente.')
         return
       }
 
@@ -411,7 +411,7 @@ export function CheckoutForm({
         )}
 
         <p className="text-sm text-muted">
-          Apos o pagamento, a confirmacao pode levar alguns segundos.
+          Após o pagamento, a confirmação pode levar alguns segundos.
         </p>
 
         {paymentStatusMessage && (
@@ -458,7 +458,7 @@ export function CheckoutForm({
           </a>
         ) : (
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">
-            O QR Code ainda nao ficou disponivel. Aguarde alguns instantes antes de tentar novamente.
+            O QR Code ainda não ficou disponível. Aguarde alguns instantes antes de tentar novamente.
           </p>
         )}
       </div>
@@ -477,7 +477,7 @@ export function CheckoutForm({
           onClick={() => setPaymentMethod('credit_card')}
         >
           <CreditCard className="h-4 w-4" />
-          Cartao
+          Cartão
         </button>
         <button
           type="button"
@@ -495,8 +495,8 @@ export function CheckoutForm({
       {recurring && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-700">
           {cycleMonths > 1
-            ? `Para assinaturas ${billingCycle === 'QUARTERLY' ? 'trimestrais' : billingCycle === 'SEMIANNUALLY' ? 'semestrais' : 'anuais'}, o pagamento via PIX requer o Pix Automatico, que ainda nao esta disponivel. Utilize cartao de credito para assinar.`
-            : 'Para assinaturas mensais, o pagamento via PIX requer o Pix Automatico, que ainda nao esta disponivel. Utilize cartao de credito para assinar.'}
+            ? `Para assinaturas ${billingCycle === 'QUARTERLY' ? 'trimestrais' : billingCycle === 'SEMIANNUALLY' ? 'semestrais' : 'anuais'}, o pagamento via PIX requer o Pix Automático, que ainda não está disponível. Utilize cartão de crédito para assinar.`
+            : 'Para assinaturas mensais, o pagamento via PIX requer o Pix Automático, que ainda não está disponível. Utilize cartão de crédito para assinar.'}
         </div>
       )}
 
@@ -649,19 +649,19 @@ export function CheckoutForm({
         <div className="space-y-4 rounded-2xl border border-border bg-background p-5">
           <div className="flex items-center gap-2 font-bold text-foreground">
             <CreditCard className="h-5 w-5" style={{ color: primaryColor }} />
-            Cartao de credito
+            Cartão de crédito
           </div>
 
           <div>
             <label htmlFor="card_holder" className="mb-2 block text-sm font-semibold text-foreground">
-              Nome impresso no cartao
+              Nome impresso no cartão
             </label>
             <input
               id="card_holder"
               required
               value={cardHolderName}
               onChange={e => setCardHolderName(e.target.value)}
-              placeholder="Como aparece no cartao"
+              placeholder="Como aparece no cartão"
               className={plainInputClass}
               style={focusStyle}
             />
@@ -669,7 +669,7 @@ export function CheckoutForm({
 
           <div>
             <label htmlFor="card_number" className="mb-2 block text-sm font-semibold text-foreground">
-              Numero do cartao
+              Número do cartão
             </label>
             <input
               id="card_number"
@@ -726,7 +726,7 @@ export function CheckoutForm({
             </div>
             <div>
               <label htmlFor="address_number" className="mb-2 block text-sm font-semibold text-foreground">
-                Numero
+                Número
               </label>
               <input id="address_number" required inputMode="numeric" maxLength={10} value={addressNumber} onChange={e => setAddressNumber(digits(e.target.value).slice(0, 10))} placeholder="123" className={plainInputClass} style={focusStyle} />
             </div>
@@ -744,7 +744,7 @@ export function CheckoutForm({
           {showInstallments && (
             <div className="rounded-xl border border-border bg-background p-4">
               <label className="mb-2 block text-xs font-bold uppercase tracking-wide text-muted">
-                Parcelamento no cartao
+                Parcelamento no cartão
               </label>
               <div className="relative">
                 <select
@@ -784,7 +784,7 @@ export function CheckoutForm({
             Pagamento via PIX
           </div>
           <p className="mt-2 text-sm leading-6 text-muted">
-            Apos finalizar, um QR Code PIX sera gerado para voce pagar diretamente pelo app do seu banco. A confirmacao e instantanea.
+            Após finalizar, um QR Code PIX será gerado para você pagar diretamente pelo app do seu banco. A confirmação é instantânea.
           </p>
         </div>
       )}
@@ -817,7 +817,7 @@ export function CheckoutForm({
       </button>
 
       <p className="text-center text-xs text-muted">
-        Pagamento processado pela Asaas. Os dados do cartao nao sao enviados para a Flowyn.
+        Pagamento processado pela Asaas. Os dados do cartão não são enviados para a Flowyn.
       </p>
     </form>
   )
