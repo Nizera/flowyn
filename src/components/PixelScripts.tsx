@@ -11,6 +11,9 @@ interface PixelConfig {
 
 interface Props {
   pixels: PixelConfig[]
+  planId?: string
+  productId?: string
+  value?: number
 }
 
 type FbqFunction = (event: string, ...args: unknown[]) => void
@@ -30,7 +33,7 @@ declare global {
   }
 }
 
-export function PixelScripts({ pixels }: Props) {
+export function PixelScripts({ pixels, planId, productId, value }: Props) {
   // CORREÇÃO W1 (auditoria tracking): valida cada pixel_id contra um regex estrito
   // antes de injetar em strings de JS. IDs inválidos são descartados silenciosamente
   // para não quebrar o carregamento de pixels válidos na mesma página.
@@ -62,7 +65,16 @@ export function PixelScripts({ pixels }: Props) {
     metaPixels.forEach(p => {
       window.fbq!('init', p.pixel_id)
       const pageViewId = `pv_${crypto.randomUUID()}`
-      window.fbq!('track', 'PageView', {}, { eventID: pageViewId })
+      const pageViewParams: Record<string, unknown> = {}
+      if (productId) {
+        pageViewParams.content_ids = [productId]
+        pageViewParams.content_type = 'product'
+      }
+      if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+        pageViewParams.value = value
+        pageViewParams.currency = 'BRL'
+      }
+      window.fbq!('track', 'PageView', pageViewParams, { eventID: pageViewId })
 
       // Lê tracking params de URL/cookies para attribuição no funnel
       const urlParams = new URLSearchParams(window.location.search)
@@ -70,25 +82,25 @@ export function PixelScripts({ pixels }: Props) {
       const knownKeys = [
         'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
         'src', 'sck', 'gclid', 'fbclid', 'ttclid',
+        // Identidade repassada pela landing externa na URL do checkout
+        '_fbp', '_fbc', '_fl_uid',
       ]
       for (const k of knownKeys) {
         const v = urlParams.get(k)
         if (v) trackingParams[k] = v
       }
-      // Cookies _fbp/_fbc
+      // Cookies _fbp/_fbc/_fl_uid como fallback (a URL da landing tem prioridade)
       try {
         for (const c of document.cookie.split('; ')) {
           const [k, v] = c.split('=', 2) as [string, string | undefined]
-          if ((k === '_fbp' || k === '_fbc') && v) trackingParams[k] = v
+          if ((k === '_fbp' || k === '_fbc' || k === '_fl_uid') && v && !trackingParams[k]) {
+            trackingParams[k] = v
+          }
         }
       } catch {}
 
       // External ID persistente para Advanced Matching (~15% melhoria)
-      let externalId: string | undefined
-      try {
-        const uidMatch = document.cookie.match(/(?:^|; )_fl_uid=([^;]*)/)
-        if (uidMatch) externalId = decodeURIComponent(uidMatch[1])
-      } catch {}
+      const externalId = trackingParams._fl_uid || undefined
 
       // Envia ao backend para CAPI (com event_id para dedup + tracking_params para attribuição)
       try {
@@ -98,6 +110,7 @@ export function PixelScripts({ pixels }: Props) {
           body: JSON.stringify({
             event_name: 'page_view',
             event_id: pageViewId,
+            plan_id: planId,
             pixel_id: p.pixel_id,
             tracking_params: Object.keys(trackingParams).length > 0 ? trackingParams : undefined,
             session_id: urlParams.get('fl_sid') || undefined,

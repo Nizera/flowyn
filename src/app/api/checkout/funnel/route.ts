@@ -37,11 +37,12 @@ export async function POST(req: NextRequest) {
     // Resolve product_id from plans (optional for page_view)
     let productId: string | null = null
     let producerId: string | null = null
+    let planValue: number | undefined
 
     if (plan_id) {
       const { data: plan, error: planError } = await supabase
         .from('plans')
-        .select('product_id')
+        .select('product_id, price')
         .eq('id', plan_id)
         .single()
 
@@ -49,6 +50,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Plan not found' }, { status: 404 })
       }
       productId = plan.product_id
+      const price = Number(plan.price)
+      if (Number.isFinite(price) && price > 0) planValue = price
 
       // Resolve producer_id do produto
       const { data: product } = await supabase
@@ -120,9 +123,11 @@ export async function POST(req: NextRequest) {
         userAgent,
         eventSourceUrl,
         trackingParams: tracking_params,
+        value: planValue,
+        currency: 'BRL',
         customerEmail: customer_email || undefined,
         customerPhone: customer_phone || undefined,
-        externalId: external_id || undefined,
+        externalId: external_id || tracking_params?._fl_uid || undefined,
       }).catch(err => {
         console.error(`[Funnel CAPI] ${capiEventName} failed (non-blocking):`, err)
       })

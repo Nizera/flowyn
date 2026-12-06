@@ -17,6 +17,7 @@ interface OrderBumpData {
 
 interface CheckoutFormProps {
   planId: string
+  productId?: string
   amount: number
   orderBump?: OrderBumpData
   orderBumps?: OrderBumpData[]
@@ -36,6 +37,7 @@ function digits(value: string) {
 
 export function CheckoutForm({
   planId,
+  productId,
   amount,
   orderBump,
   orderBumps = [],
@@ -76,6 +78,7 @@ export function CheckoutForm({
   const [postalCodeError, setPostalCodeError] = useState<string | null>(null)
   const [searchingPostalCode, setSearchingPostalCode] = useState(false)
   const [trackingParams, setTrackingParams] = useState<Record<string, string> | undefined>(undefined)
+  const [trackingReady, setTrackingReady] = useState(false)
 
   useEffect(() => {
     // Initialize Meta CAPI param builder — sets _fbc/_fbp cookies with correct timestamps
@@ -87,6 +90,8 @@ export function CheckoutForm({
     const knownParams = [
       'utm_source', 'utm_campaign', 'utm_medium', 'utm_content', 'utm_term',
       'src', 'sck', 'gclid', 'fbclid', 'ttclid',
+      // Identidade repassada pela landing externa na URL do checkout
+      '_fbp', '_fbc', '_fl_uid',
       // fl_sid: session ID gerado pelo tracker.js na landing externa (v1 API)
       // e injetado no redirect via query string. Permite correlacionar page_view
       // externo com o checkout iniciado na Flowyn. Ver /t/[token]/route.ts.
@@ -136,24 +141,36 @@ export function CheckoutForm({
     const cookies = document.cookie.split('; ')
     for (const c of cookies) {
       const [k, v] = c.split('=', 2) as [string, string | undefined]
-      if ((k === '_fbp' || k === '_fbc' || k === '_fl_uid') && v) result[k] = v
+      // A identidade vinda da landing (URL) tem prioridade sobre o cookie local
+      if ((k === '_fbp' || k === '_fbc' || k === '_fl_uid') && v && !result[k]) result[k] = v
     }
     setTrackingParams(Object.keys(result).length > 0 ? result : undefined)
+    setTrackingReady(true)
   }, [planId, previewMode])
 
   const fireInitiateCheckout = useCallback(() => {
-    if (initiateCheckoutFired.current || previewMode) return
+    // Só dispara depois que os trackingParams foram montados, senão o CAPI
+    // sai sem UTMs/_fbp/_fbc/fl_sid (o efeito de tracking é assíncrono).
+    if (!trackingReady || initiateCheckoutFired.current || previewMode) return
     initiateCheckoutFired.current = true
     const eventId = initiateCheckoutEventId.current
     if (window.fbq) {
-      window.fbq('track', 'InitiateCheckout', {}, { eventID: eventId })
+      const icParams: Record<string, unknown> = { currency: 'BRL' }
+      if (amount > 0) icParams.value = amount
+      if (productId) {
+        icParams.content_ids = [productId]
+        icParams.content_type = 'product'
+      }
+      window.fbq('track', 'InitiateCheckout', icParams, { eventID: eventId })
     }
-    // External ID persistente para Advanced Matching
-    let externalId: string | undefined
-    try {
-      const uidMatch = document.cookie.match(/(?:^|; )_fl_uid=([^;]*)/)
-      if (uidMatch) externalId = decodeURIComponent(uidMatch[1])
-    } catch {}
+    // External ID persistente para Advanced Matching (URL da landing ou cookie)
+    let externalId: string | undefined = trackingParams?._fl_uid
+    if (!externalId) {
+      try {
+        const uidMatch = document.cookie.match(/(?:^|; )_fl_uid=([^;]*)/)
+        if (uidMatch) externalId = decodeURIComponent(uidMatch[1])
+      } catch {}
+    }
     fetch('/api/checkout/funnel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -168,7 +185,7 @@ export function CheckoutForm({
         external_id: externalId,
       }),
     }).catch(() => {})
-  }, [planId, previewMode, trackingParams, customerEmail, customerPhone])
+  }, [planId, productId, amount, previewMode, trackingReady, trackingParams, customerEmail, customerPhone])
 
   // Dispara initiate_checkout quando o checkout carrega (popula funnel_events)
   useEffect(() => {

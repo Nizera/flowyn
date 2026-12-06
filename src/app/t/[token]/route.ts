@@ -149,10 +149,40 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
   var fbclid = trackingParams.fbclid || null;
   var ttclid = trackingParams.ttclid || null;
   var gclid = trackingParams.gclid || null;
-  var fbp = getCookie("_fbp") || null;
-  var fbc = getCookie("_fbc") || null;
 
   var productId = window.__fl_product_id || null;
+  var productValue = typeof window.__fl_product_value === "number" && window.__fl_product_value > 0
+    ? window.__fl_product_value : null;
+
+  // _fbp/_fbc lidos (ou gerados) no momento do evento/clique, não no load:
+  // na primeira visita o cookie ainda não existe quando o script roda.
+  function currentFbp(){
+    var existing = getCookie("_fbp");
+    if (existing) return existing;
+    var generated = "fb.1." + Date.now() + "." + Math.floor(Math.random() * 1e16);
+    setCookie("_fbp", generated, 90);
+    return generated;
+  }
+  function currentFbc(){
+    var existing = getCookie("_fbc");
+    if (existing) return existing;
+    if (!fbclid) return null;
+    var generated = "fb.1." + Date.now() + "." + fbclid;
+    setCookie("_fbc", generated, 90);
+    return generated;
+  }
+  function eventParams(){
+    var params = {};
+    if (productId) {
+      params.content_ids = [productId];
+      params.content_type = "product";
+    }
+    if (productValue) {
+      params.value = productValue;
+      params.currency = "BRL";
+    }
+    return params;
+  }
 
   // Dispara evento server-side via beacon (bypass ad blockers)
   function sendTrackWithId(eventName, eventId){
@@ -168,8 +198,9 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
         fbclid: fbclid,
         ttclid: ttclid,
         gclid: gclid,
-        fbp: fbp,
-        fbc: fbc,
+        fbp: currentFbp(),
+        fbc: currentFbc(),
+        value: productValue,
         session_id: SID,
         external_id: UID
       };
@@ -213,7 +244,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
     // Enfileira pixel events
     fbq('init', PIXEL_ID);
     fbq('track', 'PageView', {}, { eventID: pvEid });
-    fbq('track', 'ViewContent', {}, { eventID: vcEid });
+    fbq('track', 'ViewContent', eventParams(), { eventID: vcEid });
   } else {
     console.warn('[Flowyn] Pixel Meta detectado na página.');
   }
@@ -249,7 +280,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
         icFired = true;
         var icEid = 'ic_' + uuidv4();
         try {
-          fbq('track', 'InitiateCheckout', {}, { eventID: icEid });
+          fbq('track', 'InitiateCheckout', eventParams(), { eventID: icEid });
         } catch(_) {}
         sendTrackWithId('initiate_checkout', icEid);
       }
@@ -265,8 +296,10 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
               rUrl.searchParams.set(prop, trackingParams[prop]);
             }
           }
-          if (fbp && !rUrl.searchParams.has("_fbp")) rUrl.searchParams.set("_fbp", fbp);
-          if (fbc && !rUrl.searchParams.has("_fbc")) rUrl.searchParams.set("_fbc", fbc);
+          var rFbp = currentFbp();
+          var rFbc = currentFbc();
+          if (rFbp && !rUrl.searchParams.has("_fbp")) rUrl.searchParams.set("_fbp", rFbp);
+          if (rFbc && !rUrl.searchParams.has("_fbc")) rUrl.searchParams.set("_fbc", rFbc);
           if (!rUrl.searchParams.has("fl_sid")) rUrl.searchParams.set("fl_sid", SID);
           if (UID && !rUrl.searchParams.has("_fl_uid")) rUrl.searchParams.set("_fl_uid", UID);
           a.setAttribute("href", rUrl.toString());
@@ -286,6 +319,13 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
         }
       }
       if (!url.searchParams.has("fl_sid")) url.searchParams.set("fl_sid", SID);
+      // Identidade cross-domain: sem isso o checkout (outro domínio) perde
+      // _fbp/_fbc/_fl_uid da landing e o Purchase sai sem external_id.
+      var clickFbp = currentFbp();
+      var clickFbc = currentFbc();
+      if (clickFbp && !url.searchParams.has("_fbp")) url.searchParams.set("_fbp", clickFbp);
+      if (clickFbc && !url.searchParams.has("_fbc")) url.searchParams.set("_fbc", clickFbc);
+      if (UID && !url.searchParams.has("_fl_uid")) url.searchParams.set("_fl_uid", UID);
 
       a.setAttribute("href", url.toString());
     } catch(_) { /* swallow */ }
@@ -298,7 +338,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
     if (name === "view_content") {
       var eid = 'vc_' + uuidv4();
       if (window.fbq) {
-        try { fbq('track', 'ViewContent', {}, { eventID: eid }); } catch(_) {}
+        try { fbq('track', 'ViewContent', eventParams(), { eventID: eid }); } catch(_) {}
       }
       sendTrackWithId('view_content', eid);
     }
