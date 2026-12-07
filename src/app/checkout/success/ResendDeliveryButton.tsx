@@ -19,9 +19,9 @@ export function ResendDeliveryButton({ orderId }: { orderId: string }) {
         body: JSON.stringify({ order_id: orderId, customer_email: customerEmail }),
       })
       const data = await response.json()
-      setMessage(response.ok ? 'E-mail reenviado. Verifique também a caixa de spam.' : data.error || 'Nao foi possivel reenviar.')
+      setMessage(response.ok ? 'E-mail reenviado. Verifique também a caixa de spam.' : data.error || 'Não foi possível reenviar.')
     } catch {
-      setMessage('Nao foi possivel reenviar. Tente novamente em instantes.')
+      setMessage('Não foi possível reenviar. Tente novamente em instantes.')
     } finally {
       setLoading(false)
     }

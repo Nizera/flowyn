@@ -83,7 +83,7 @@ export default async function CheckoutSuccessPage(props: {
             <ShieldCheck className="h-10 w-10 text-amber-600" />
           </div>
           <h1 className="text-2xl font-black text-foreground">Pagamento em processamento</h1>
-          <p className="mt-3 leading-7 text-muted">A confirmacao ainda nao chegou. Verificando automaticamente...</p>
+          <p className="mt-3 leading-7 text-muted">A confirmação ainda não chegou. Verificando automaticamente...</p>
           <PaymentPolling orderId={orderId} customerEmail={pollingCustomer?.customer_email} />
         </section>
       </main>

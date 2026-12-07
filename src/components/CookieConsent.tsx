@@ -1,17 +1,35 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
 
 const CONSENT_KEY = 'flowyn_cookie_consent'
 
 export default function CookieConsent() {
   const [show, setShow] = useState(false)
+  const bannerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const consent = localStorage.getItem(CONSENT_KEY)
     if (!consent) setShow(true)
   }, [])
+
+  // Reserva espaço no fim da página enquanto o banner está visível,
+  // para ele não cobrir conteúdo essencial (ex.: rodapé do checkout).
+  useEffect(() => {
+    if (!show) return
+    const previousPaddingBottom = document.body.style.paddingBottom
+    const updatePadding = () => {
+      const height = bannerRef.current?.offsetHeight ?? 0
+      document.body.style.paddingBottom = height ? `${height}px` : previousPaddingBottom
+    }
+    updatePadding()
+    window.addEventListener('resize', updatePadding)
+    return () => {
+      window.removeEventListener('resize', updatePadding)
+      document.body.style.paddingBottom = previousPaddingBottom
+    }
+  }, [show])
 
   function accept() {
     localStorage.setItem(CONSENT_KEY, 'accepted')
@@ -26,9 +44,9 @@ export default function CookieConsent() {
   if (!show) return null
 
   return (
-    <div className="fixed bottom-0 inset-x-0 z-50 p-4 md:p-6">
-      <div className="mx-auto max-w-3xl rounded-2xl border border-white/10 bg-[#101412]/95 backdrop-blur-xl p-5 shadow-2xl">
-        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+    <div ref={bannerRef} className="fixed bottom-0 inset-x-0 z-50 p-3 md:p-4">
+      <div className="mx-auto max-w-3xl rounded-2xl border border-white/10 bg-[#101412]/95 backdrop-blur-xl p-4 shadow-2xl">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex-1">
             <p className="text-sm font-semibold text-white mb-1">Cookies e Privacidade</p>
             <p className="text-xs text-white/50 leading-relaxed">

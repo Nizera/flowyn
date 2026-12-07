@@ -48,10 +48,10 @@ export function PaymentPolling({ orderId, customerEmail }: { orderId: string; cu
   if (error) {
     return (
       <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-center">
-        <p className="text-sm font-semibold text-amber-800">Pagamento ainda nao confirmado</p>
+        <p className="text-sm font-semibold text-amber-800">Pagamento ainda não confirmado</p>
         <p className="mt-1 text-xs text-amber-600">
-          Se voce ja pagou, o pagamento pode levar alguns minutos para ser processado.
-          Voce pode verificar o status na pagina de pedidos ou aguardar a confirmacao por e-mail.
+          Se você já pagou, o pagamento pode levar alguns minutos para ser processado.
+          Você pode verificar o status na página de pedidos ou aguardar a confirmação por e-mail.
         </p>
         <button
           onClick={() => { setError(false); setAttempts(0) }}
