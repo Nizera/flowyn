@@ -55,6 +55,7 @@ export function CheckoutForm({
   const [pixKey, setPixKey] = useState<string | null>(null)
   const [pixPaymentId, setPixPaymentId] = useState<string | null>(null)
   const [pixInvoiceUrl, setPixInvoiceUrl] = useState<string | null>(null)
+  const [pixCopied, setPixCopied] = useState(false)
   const [checkingPayment, setCheckingPayment] = useState(false)
   const [paymentStatusMessage, setPaymentStatusMessage] = useState<string | null>(null)
   const statusCheckInFlight = useRef(false)
@@ -372,9 +373,9 @@ export function CheckoutForm({
   }
 
   const inputClass =
-    'w-full bg-card border border-border rounded-xl py-3.5 pl-11 pr-4 text-foreground placeholder:text-muted focus:ring-2 transition-all outline-none'
+    'w-full bg-card border border-border rounded-xl py-3.5 pl-11 pr-4 text-base text-foreground placeholder:text-muted focus:ring-2 transition-all outline-none'
   const plainInputClass =
-    'w-full bg-card border border-border rounded-xl py-3.5 px-4 text-foreground placeholder:text-muted focus:ring-2 outline-none'
+    'w-full bg-card border border-border rounded-xl py-3.5 px-4 text-base text-foreground placeholder:text-muted focus:ring-2 outline-none'
   const focusStyle = {
     '--tw-ring-color': `${primaryColor}26`,
   } as React.CSSProperties
@@ -400,11 +401,11 @@ export function CheckoutForm({
             <div className="flex gap-2">
               <input readOnly value={pixKey} className="flex-1 rounded-xl border border-border bg-card px-4 py-3 text-xs text-foreground" />
               <button
-                onClick={() => navigator.clipboard.writeText(pixKey)}
+                onClick={() => { void navigator.clipboard.writeText(pixKey); setPixCopied(true); window.setTimeout(() => setPixCopied(false), 2500) }}
                 className="rounded-xl px-4 py-3 text-sm font-bold text-white transition"
                 style={{ backgroundColor: primaryColor }}
               >
-                Copiar
+                {pixCopied ? 'Copiado!' : 'Copiar'}
               </button>
             </div>
           </div>
@@ -466,19 +467,9 @@ export function CheckoutForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} autoComplete="off" className="space-y-6">
+    <form onSubmit={handleSubmit} autoComplete="on" className="space-y-6">
       {/* Payment method toggle */}
       <div className="flex gap-2 rounded-2xl border border-border bg-background p-1.5">
-        <button
-          type="button"
-          className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition ${
-            paymentMethod === 'credit_card' ? 'bg-card text-foreground shadow-sm' : 'text-muted hover:text-foreground'
-          }`}
-          onClick={() => setPaymentMethod('credit_card')}
-        >
-          <CreditCard className="h-4 w-4" />
-          Cartão
-        </button>
         <button
           type="button"
           disabled={recurring}
@@ -489,6 +480,16 @@ export function CheckoutForm({
         >
           <QrCode className="h-4 w-4" />
           PIX
+        </button>
+        <button
+          type="button"
+          className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition ${
+            paymentMethod === 'credit_card' ? 'bg-card text-foreground shadow-sm' : 'text-muted hover:text-foreground'
+          }`}
+          onClick={() => setPaymentMethod('credit_card')}
+        >
+          <CreditCard className="h-4 w-4" />
+          Cartão
         </button>
       </div>
 
@@ -509,6 +510,8 @@ export function CheckoutForm({
             <UserIcon className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
             <input
               id="customer_name"
+              name="name"
+              autoComplete="name"
               required
               value={customerName}
               onChange={e => {
@@ -530,7 +533,9 @@ export function CheckoutForm({
             <Mail className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
             <input
               id="customer_email"
+              name="email"
               type="email"
+              autoComplete="email"
               required
               value={customerEmail}
               onChange={e => setCustomerEmail(e.target.value)}
@@ -540,6 +545,8 @@ export function CheckoutForm({
             />
           </div>
         </div>
+
+        <p className="-mt-2 text-xs text-muted">É neste e-mail que você recebe o acesso após a confirmação do pagamento.</p>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
@@ -570,6 +577,9 @@ export function CheckoutForm({
               <Phone className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
               <input
                 id="customer_phone"
+                name="tel"
+                type="tel"
+                autoComplete="tel"
                 required
                 value={customerPhone}
                 onChange={e => setCustomerPhone(formatPhone(e.target.value))}
@@ -809,7 +819,7 @@ export function CheckoutForm({
         ) : (
           <>
             <Lock className="h-5 w-5" />
-            {paymentMethod === 'pix' ? 'Gerar QR Code PIX' : showInstallments && installmentCount > 1
+            {paymentMethod === 'pix' ? `Gerar QR Code PIX · R$ ${money(totalAmount)}` : showInstallments && installmentCount > 1
               ? `Finalizar compra ${installmentCount}x R$ ${money(installmentValue)}`
               : `Finalizar compra R$ ${money(totalAmount)}`}
           </>
@@ -817,7 +827,7 @@ export function CheckoutForm({
       </button>
 
       <p className="text-center text-xs text-muted">
-        Pagamento processado pela Asaas. Os dados do cartão não são enviados para a Flowyn.
+        {paymentMethod === 'pix' ? 'Pagamento seguro processado pela Asaas. Acesso enviado para o seu e-mail após a confirmação.' : 'Pagamento processado pela Asaas. Os dados do cartão não são enviados para a Flowyn.'}
       </p>
     </form>
   )
