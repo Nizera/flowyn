@@ -56,6 +56,9 @@ export async function signup(formData: FormData) {
     email: String(formData.get('email') || '').trim(),
     password: String(formData.get('password') || ''),
     options: {
+      // Confirmação de cadastro vai ao callback padrão (login com sucesso),
+      // separando esse fluxo do code de recuperação que cai na raiz.
+      emailRedirectTo: `${getAppUrl()}/auth/callback`,
       data: {
         full_name: String(formData.get('full_name') || '').trim(),
         role: 'producer',

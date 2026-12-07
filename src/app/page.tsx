@@ -13,7 +13,7 @@ import ChatWidget from '@/components/landing/ChatWidget'
 import AuthLinkErrorRedirect from '@/components/AuthLinkErrorRedirect'
 
 export default async function Home(props: {
-  searchParams: Promise<{ error?: string; error_code?: string }>
+  searchParams: Promise<{ error?: string; error_code?: string; code?: string }>
 }) {
   const searchParams = await props.searchParams
 
@@ -27,6 +27,16 @@ export default async function Home(props: {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (user) redirect('/dashboard')
+
+  // Link de recuperação válido, mas o redirectTo não está na allowlist do
+  // Supabase: ele devolve o code para a Site URL (raiz) em vez de
+  // /auth/callback?next=/reset-password. Sem sessão ativa, encaminha o
+  // code ao callback para trocar por sessão e cair na redefinição.
+  // Não há OAuth no app e o cadastro define emailRedirectTo próprio para
+  // o callback, então code na raiz sem sessão é tratado como recuperação.
+  if (searchParams.code) {
+    redirect(`/auth/callback?code=${encodeURIComponent(searchParams.code)}&next=/reset-password`)
+  }
 
   return (
     <main>
