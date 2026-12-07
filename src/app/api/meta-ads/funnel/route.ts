@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
   const admin = (await import('@/utils/supabase/admin')).createAdminClient()
   const { data: userCampaigns } = await admin
     .from('campaigns')
-    .select('campaign_id, sync_enabled')
+    .select('campaign_id, name, sync_enabled')
     .eq('user_id', user.id)
 
   const disabledCampaignIds = new Set(
@@ -78,6 +78,17 @@ export async function GET(req: NextRequest) {
       .filter(c => c.sync_enabled === false)
       .map(c => c.campaign_id)
   )
+
+  // utm_campaign grava o NOME da campanha ({{campaign.name}}), não o ID.
+  // Para casar eventos com o filtro, aceita ID e nome das selecionadas.
+  const selectedCampaignNames = hasCampaignFilter
+    ? (userCampaigns || [])
+        .filter(c => campaignIdsFilter!.includes(c.campaign_id) && c.name)
+        .map(c => c.name as string)
+    : []
+  const utmCampaignValues = hasCampaignFilter
+    ? [...new Set([...(campaignIdsFilter || []), ...selectedCampaignNames])]
+    : []
 
   // 2. Get clicks + landing_page_views from ad_insights_cache (sync already stores landing_page_views)
   const insightsQuery = supabase
@@ -156,19 +167,25 @@ export async function GET(req: NextRequest) {
   }
 
   // 4. Get landing page views: preferir Meta API (mais preciso), fallback para tracking próprio
-  const startDateTs = `${startDate}T00:00:00`
-  const endDateTs = `${endDate}T23:59:59`
+  // Limites no fuso de Brasília: sem offset, o banco interpretava em UTC
+  // e o período deslocava 3h.
+  const startDateTs = `${startDate}T00:00:00-03:00`
+  const endDateTs = `${endDate}T23:59:59.999-03:00`
 
-  // Fallback: contar de tracking_external_events + funnel_events (se Meta API não retornar)
-  const { count: pageViewsCount } = await supabase
+  // Fallback: contar de tracking_external_events + funnel_events (se Meta API não retornar).
+  // Com filtro de campanhas, o fallback também filtra por utm_campaign
+  // (ID ou nome) em vez de contar page_views de todos os produtos.
+  let pageViewsQuery = supabase
     .from('funnel_events')
     .select('*', { count: 'exact', head: true })
     .eq('event_name', 'page_view')
     .in('product_id', productIds)
     .gte('created_at', startDateTs)
     .lte('created_at', endDateTs)
+  if (hasCampaignFilter) pageViewsQuery = pageViewsQuery.in('utm_campaign', utmCampaignValues)
+  const { count: pageViewsCount } = await pageViewsQuery
 
-  const { count: externalPageViewsCount } = await supabase
+  let externalPageViewsQuery = supabase
     .from('tracking_external_events')
     .select('*', { count: 'exact', head: true })
     .eq('event_name', 'page_view')
@@ -176,8 +193,10 @@ export async function GET(req: NextRequest) {
     .in('product_id', productIds)
     .gte('created_at', startDateTs)
     .lte('created_at', endDateTs)
+  if (hasCampaignFilter) externalPageViewsQuery = externalPageViewsQuery.in('utm_campaign', utmCampaignValues)
+  const { count: externalPageViewsCount } = await externalPageViewsQuery
 
-  const { data: checkoutSessions } = await supabase
+  let checkoutSessionsQuery = supabase
     .from('funnel_events')
     .select('session_id')
     .eq('event_name', 'page_view')
@@ -185,6 +204,8 @@ export async function GET(req: NextRequest) {
     .gte('created_at', startDateTs)
     .lte('created_at', endDateTs)
     .not('session_id', 'is', null)
+  if (hasCampaignFilter) checkoutSessionsQuery = checkoutSessionsQuery.in('utm_campaign', utmCampaignValues)
+  const { data: checkoutSessions } = await checkoutSessionsQuery
 
   const checkoutSessionIds = new Set(
     (checkoutSessions || []).map((s: { session_id: string }) => s.session_id).filter(Boolean)
@@ -192,7 +213,7 @@ export async function GET(req: NextRequest) {
 
   let externalUniqueCount = 0
   if (externalPageViewsCount && externalPageViewsCount > 0) {
-    const { data: externalEvents } = await supabase
+    let externalEventsQuery = supabase
       .from('tracking_external_events')
       .select('session_id')
       .eq('event_name', 'page_view')
@@ -200,6 +221,8 @@ export async function GET(req: NextRequest) {
       .in('product_id', productIds)
       .gte('created_at', startDateTs)
       .lte('created_at', endDateTs)
+    if (hasCampaignFilter) externalEventsQuery = externalEventsQuery.in('utm_campaign', utmCampaignValues)
+    const { data: externalEvents } = await externalEventsQuery
 
     externalUniqueCount = (externalEvents || []).filter(
       (e: { session_id: string }) => !e.session_id || !checkoutSessionIds.has(e.session_id)
@@ -211,32 +234,37 @@ export async function GET(req: NextRequest) {
   // Usar landing_page_views do cache (sync já busca da Meta API), senão fallback para tracking próprio
   const pageViews = cachedLandingPageViews > 0 ? cachedLandingPageViews : ownTrackingPageViews
 
-  // 4. Initiate checkouts: filter by campaign when filter is active
+  // 4. Initiate checkouts: filter by campaign when filter is active.
+  // Casa direto em funnel_events.utm_campaign (ID ou nome da campanha) e,
+  // como fallback, pela sessão que viu a página com utm_campaign casando.
   let initiateCheckouts = 0
   if (hasCampaignFilter && campaignIdsFilter) {
-    // Find session_ids that have matching utm_campaign in tracking_external_events
     const { data: matchingSessions } = await supabase
       .from('tracking_external_events')
       .select('session_id')
       .eq('event_name', 'page_view')
       .eq('user_id', user.id)
-      .in('utm_campaign', campaignIdsFilter)
+      .in('utm_campaign', utmCampaignValues)
       .gte('created_at', startDateTs)
       .lte('created_at', endDateTs)
 
-    const sessionIds = [...new Set((matchingSessions || []).map((s: { session_id: string }) => s.session_id).filter(Boolean))]
+    const sessionIds = new Set(
+      (matchingSessions || []).map((s: { session_id: string }) => s.session_id).filter(Boolean)
+    )
+    const utmValuesNormalized = new Set(utmCampaignValues.map(v => v.toLowerCase().trim()))
 
-    if (sessionIds.length > 0) {
-      const { count } = await supabase
-        .from('funnel_events')
-        .select('*', { count: 'exact', head: true })
-        .eq('event_name', 'initiate_checkout')
-        .in('product_id', productIds)
-        .in('session_id', sessionIds)
-        .gte('created_at', startDateTs)
-        .lte('created_at', endDateTs)
-      initiateCheckouts = count || 0
-    }
+    const { data: checkoutEvents } = await supabase
+      .from('funnel_events')
+      .select('session_id, utm_campaign')
+      .eq('event_name', 'initiate_checkout')
+      .in('product_id', productIds)
+      .gte('created_at', startDateTs)
+      .lte('created_at', endDateTs)
+
+    initiateCheckouts = (checkoutEvents || []).filter(e => {
+      if (e.utm_campaign && utmValuesNormalized.has(String(e.utm_campaign).toLowerCase().trim())) return true
+      return !!e.session_id && sessionIds.has(e.session_id)
+    }).length
   } else {
     const { count } = await supabase
       .from('funnel_events')
@@ -281,16 +309,10 @@ export async function GET(req: NextRequest) {
       .gte('created_at', startDateTs)
       .lte('created_at', endDateTs)
 
-    // Also fetch campaign names to match utm_campaign (name) against selected IDs
-    const { data: campNames } = await admin
-      .from('campaigns')
-      .select('campaign_id, name')
-      .eq('user_id', user.id)
-      .in('campaign_id', campaignIdsFilter || [])
-
+    // Nomes já resolvidos acima (userCampaigns) para casar utm_campaign
     const selectedSet = new Set(campaignIdsFilter)
     const nameToId = new Map<string, string>()
-    for (const c of campNames || []) {
+    for (const c of (userCampaigns || []).filter(c => selectedSet.has(c.campaign_id))) {
       if (c.name && c.campaign_id) nameToId.set(c.name.toLowerCase().trim(), c.campaign_id)
     }
 
