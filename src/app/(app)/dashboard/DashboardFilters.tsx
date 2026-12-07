@@ -72,8 +72,31 @@ export function DashboardFilters({
 }: DashboardFiltersProps) {
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [showCampaignPicker, setShowCampaignPicker] = useState(false)
+  // Seleção em rascunho enquanto o seletor está aberto: marcar/desmarcar
+  // campanhas é só estado local e não dispara refetch da tela a cada clique.
+  // O filtro aplicado (e persistido pelo pai) só muda ao clicar em "Aplicar".
+  const [draftCampaigns, setDraftCampaigns] = useState<Set<string> | null>(selectedCampaigns)
   const dateRef = useRef<HTMLDivElement>(null)
   const campaignRef = useRef<HTMLDivElement>(null)
+
+  function toggleCampaignPicker() {
+    if (!showCampaignPicker) {
+      // Ao abrir, o rascunho parte da seleção aplicada.
+      setDraftCampaigns(selectedCampaigns ? new Set(selectedCampaigns) : null)
+    }
+    setShowCampaignPicker(!showCampaignPicker)
+    setShowDatePicker(false)
+  }
+
+  function applyCampaigns() {
+    onCampaignsChange(draftCampaigns && draftCampaigns.size > 0 ? draftCampaigns : null)
+    setShowCampaignPicker(false)
+  }
+
+  function cancelCampaigns() {
+    setDraftCampaigns(selectedCampaigns ? new Set(selectedCampaigns) : null)
+    setShowCampaignPicker(false)
+  }
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -90,6 +113,7 @@ export function DashboardFilters({
   })
 
   const hasCampaignFilter = selectedCampaigns !== null && selectedCampaigns.size > 0
+  const hasDraftFilter = draftCampaigns !== null && draftCampaigns.size > 0
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -172,7 +196,7 @@ export function DashboardFilters({
       {campaigns.length > 0 && (
         <div className="relative" ref={campaignRef}>
           <button
-            onClick={() => { setShowCampaignPicker(!showCampaignPicker); setShowDatePicker(false) }}
+            onClick={toggleCampaignPicker}
             className={`flex items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition ${
               hasCampaignFilter
                 ? 'bg-orange-500 text-white'
@@ -187,44 +211,67 @@ export function DashboardFilters({
             <ChevronDown className="w-3 h-3" />
           </button>
           {showCampaignPicker && (
-            <div className="absolute top-full left-0 mt-1 w-72 bg-card border border-border rounded-xl shadow-lg z-50 py-2 max-h-80 overflow-y-auto">
-              <button
-                onClick={() => { onCampaignsChange(null); setShowCampaignPicker(false) }}
-                className="w-full flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition text-left"
-              >
-                <span className={`w-4 h-4 rounded border flex items-center justify-center ${
-                  !hasCampaignFilter ? 'bg-orange-500 border-orange-500' : 'border-border'
-                }`}>
-                  {!hasCampaignFilter && <Check className="w-3 h-3 text-white" />}
+            <div className="absolute top-full left-0 mt-1 w-72 bg-card border border-border rounded-xl shadow-lg z-50 overflow-hidden">
+              <div className="py-2 max-h-64 overflow-y-auto">
+                <button
+                  onClick={() => setDraftCampaigns(null)}
+                  className="w-full flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition text-left"
+                >
+                  <span className={`w-4 h-4 rounded border flex items-center justify-center ${
+                    !hasDraftFilter ? 'bg-orange-500 border-orange-500' : 'border-border'
+                  }`}>
+                    {!hasDraftFilter && <Check className="w-3 h-3 text-white" />}
+                  </span>
+                  Todas as campanhas
+                </button>
+                <div className="border-t border-border my-1" />
+                {campaigns.map(c => {
+                  const isSelected = draftCampaigns?.has(c.campaign_id) ?? false
+                  return (
+                    <button
+                      key={c.campaign_id}
+                      onClick={() => {
+                        const next = new Set<string>(draftCampaigns ?? [])
+                        if (isSelected) {
+                          next.delete(c.campaign_id)
+                        } else {
+                          next.add(c.campaign_id)
+                        }
+                        setDraftCampaigns(next.size > 0 ? next : null)
+                      }}
+                      className="w-full flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition text-left"
+                    >
+                      <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                        isSelected ? 'bg-orange-500 border-orange-500' : 'border-border'
+                      }`}>
+                        {isSelected && <Check className="w-3 h-3 text-white" />}
+                      </span>
+                      <span className="truncate">{c.name || c.campaign_id}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
+                <span className="text-[11px] font-semibold text-muted">
+                  {hasDraftFilter
+                    ? `${draftCampaigns.size} selecionada${draftCampaigns.size > 1 ? 's' : ''}`
+                    : 'Todas'}
                 </span>
-                Todas as campanhas
-              </button>
-              <div className="border-t border-border my-1" />
-              {campaigns.map(c => {
-                const isSelected = selectedCampaigns?.has(c.campaign_id) ?? false
-                return (
+                <div className="flex items-center gap-2">
                   <button
-                    key={c.campaign_id}
-                    onClick={() => {
-                      const next = new Set<string>(selectedCampaigns ?? [])
-                      if (isSelected) {
-                        next.delete(c.campaign_id)
-                      } else {
-                        next.add(c.campaign_id)
-                      }
-                      onCampaignsChange(next.size > 0 ? next : null)
-                    }}
-                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition text-left"
+                    onClick={cancelCampaigns}
+                    className="px-3 py-1.5 text-xs font-bold text-muted rounded-lg hover:bg-surface transition"
                   >
-                    <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                      isSelected ? 'bg-orange-500 border-orange-500' : 'border-border'
-                    }`}>
-                      {isSelected && <Check className="w-3 h-3 text-white" />}
-                    </span>
-                    <span className="truncate">{c.name || c.campaign_id}</span>
+                    Cancelar
                   </button>
-                )
-              })}
+                  <button
+                    onClick={applyCampaigns}
+                    className="px-3 py-1.5 text-xs font-bold bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition"
+                  >
+                    Aplicar
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>
