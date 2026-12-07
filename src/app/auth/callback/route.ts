@@ -42,5 +42,21 @@ export async function GET(request: Request) {
     }
   }
 
-  return NextResponse.redirect(`${appUrl}/login?error=Link inválido ou expirado`)
+  // Link de recuperação expirado/já usado (ou callback de recuperação sem
+  // código válido): volta para pedir um novo link, com mensagem clara,
+  // em vez de cair no login sem explicação.
+  const isRecovery = safeNext.startsWith('/reset-password')
+  if (
+    searchParams.get('error_code') === 'otp_expired' ||
+    searchParams.get('error') === 'access_denied' ||
+    isRecovery
+  ) {
+    return NextResponse.redirect(
+      `${appUrl}/forgot-password?error=${encodeURIComponent('Link expirado ou já usado. Peça um novo link de recuperação.')}`
+    )
+  }
+
+  return NextResponse.redirect(
+    `${appUrl}/login?error=${encodeURIComponent('Link inválido ou expirado')}`
+  )
 }

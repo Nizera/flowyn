@@ -1,4 +1,4 @@
-const FALLBACK_PRODUCTION_URL = 'https://flowyn.com.br'
+const FALLBACK_PRODUCTION_URL = 'https://www.flowyn.com.br'
 
 function normalizeUrl(value: string) {
   const trimmed = value.trim().replace(/\/$/, '')
