@@ -2,17 +2,20 @@
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 
 const CONSENT_KEY = 'flowyn_cookie_consent'
 
 export default function CookieConsent() {
   const [show, setShow] = useState(false)
+  const pathname = usePathname()
+  const isCheckout = pathname?.startsWith('/checkout')
   const bannerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const consent = localStorage.getItem(CONSENT_KEY)
-    if (!consent) setShow(true)
-  }, [])
+    if (!consent && !isCheckout) setShow(true)
+  }, [isCheckout])
 
   // Reserva espaço no fim da página enquanto o banner está visível,
   // para ele não cobrir conteúdo essencial (ex.: rodapé do checkout).
@@ -41,7 +44,7 @@ export default function CookieConsent() {
     setShow(false)
   }
 
-  if (!show) return null
+  if (!show || isCheckout) return null
 
   return (
     <div ref={bannerRef} className="fixed bottom-0 inset-x-0 z-50 p-3 md:p-4">

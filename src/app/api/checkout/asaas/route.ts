@@ -112,11 +112,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Forma de pagamento invalida.' }, { status: 400 })
     }
 
-    if (!planId || !customerName || !customerEmail || !customerDocument || !customerPhone) {
-      return NextResponse.json({ error: 'Preencha nome, e-mail, CPF/CNPJ e telefone.' }, { status: 400 })
+    if (!planId || !customerName || !customerEmail || !customerDocument || (billingType === 'CREDIT_CARD' && !customerPhone)) {
+      return NextResponse.json({ error: billingType === 'CREDIT_CARD' ? 'Preencha nome, e-mail, CPF/CNPJ e telefone.' : 'Preencha nome, e-mail e CPF/CNPJ.' }, { status: 400 })
     }
 
-    if (!isValidEmail(customerEmail) || !isValidCpfCnpj(customerDocument) || !isValidPhone(customerPhone)) {
+    if (!isValidEmail(customerEmail) || !isValidCpfCnpj(customerDocument) || (customerPhone && !isValidPhone(customerPhone))) {
       return NextResponse.json({ error: 'Informe um e-mail, CPF/CNPJ e telefone válidos.' }, { status: 400 })
     }
 
@@ -176,6 +176,10 @@ export async function POST(req: NextRequest) {
     }
 
     const product = plan.product
+
+    if (plan.billing_type === 'recurring' && !customerPhone) {
+      return NextResponse.json({ error: 'Informe o telefone para assinaturas.' }, { status: 400 })
+    }
     if (!product.is_public) {
       return NextResponse.json({ error: 'Checkout indisponivel.' }, { status: 404 })
     }
@@ -253,7 +257,7 @@ export async function POST(req: NextRequest) {
       name: customerName,
       cpfCnpj: customerDocument,
       email: customerEmail,
-      mobilePhone: customerPhone,
+      mobilePhone: customerPhone || undefined,
       externalReference: customerEmail,
       notificationDisabled: true,
     }
@@ -305,7 +309,7 @@ export async function POST(req: NextRequest) {
         customer_name: customerName,
         customer_email: customerEmail,
         document_number: customerDocument,
-        phone: customerPhone,
+        phone: customerPhone || null,
       })
 
     if (privateCustomerError) {
@@ -322,7 +326,7 @@ export async function POST(req: NextRequest) {
           return producerUsesMainWallet ? [] : [{ walletId: producerAccount!.wallet_id!, percentualValue: 100 }]
         })()
 
-    if (billingType === 'PIX' && plan.billing_type !== 'recurring' && body.wa_checkout_ref) {
+    if (billingType === 'PIX' && plan.billing_type !== 'recurring' && body.wa_checkout_ref && customerPhone) {
       try {
         await registerWaOrderNotice(supabase, body.wa_checkout_ref, order.id, plan.id, product.owner_id, customerPhone)
       } catch (error) {

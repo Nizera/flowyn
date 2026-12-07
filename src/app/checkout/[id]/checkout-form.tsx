@@ -571,7 +571,7 @@ export function CheckoutForm({
 
           <div>
             <label htmlFor="customer_phone" className="mb-2 block text-sm font-semibold text-foreground">
-              Celular
+              Celular{paymentMethod === 'pix' && !recurring ? ' (opcional)' : ''}
             </label>
             <div className="relative">
               <Phone className="absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted" />
@@ -580,7 +580,7 @@ export function CheckoutForm({
                 name="tel"
                 type="tel"
                 autoComplete="tel"
-                required
+                required={paymentMethod === 'credit_card' || recurring}
                 value={customerPhone}
                 onChange={e => setCustomerPhone(formatPhone(e.target.value))}
                 inputMode="tel"
