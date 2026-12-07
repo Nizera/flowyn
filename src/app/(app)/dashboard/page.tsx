@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useMemo, useCallback } from 'react'
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { BadgeCard } from '@/components/BadgeCard'
@@ -165,7 +165,10 @@ export default function DashboardPage() {
     persistFilters(dateRange, selectedCampaigns)
   }, [dateRange, selectedCampaigns])
 
+  const fetchRequestRef = useRef(0)
+
   const fetchData = useCallback(async () => {
+    const requestId = ++fetchRequestRef.current
     setLoading(true)
     setError(null)
     const params = new URLSearchParams({
@@ -185,11 +188,14 @@ export default function DashboardPage() {
         throw new Error(`HTTP ${res.status}`)
       }
       const d = await res.json()
+      // Ignora resposta de uma busca antiga se outra já foi disparada.
+      if (requestId !== fetchRequestRef.current) return
       setData(d as DashboardData)
     } catch (e: any) {
+      if (requestId !== fetchRequestRef.current) return
       if (e?.name !== 'AbortError') setError('Falha ao carregar. Tente novamente.')
     } finally {
-      setLoading(false)
+      if (requestId === fetchRequestRef.current) setLoading(false)
     }
   }, [dateRange, selectedCampaigns])
 
@@ -226,7 +232,9 @@ export default function DashboardPage() {
     })
   }
 
-  if (loading) {
+  // Skeleton de página inteira só no carregamento inicial. Nas trocas de
+  // filtro, mantém a tela (e o seletor aberto) e só atualiza os números.
+  if (loading && !data) {
     return (
       <div className="space-y-6 animate-pulse">
         <div className="flex items-center justify-end"><div className="h-10 w-32 rounded-xl bg-surface" /></div>
@@ -247,7 +255,7 @@ export default function DashboardPage() {
     )
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="flex flex-col items-center gap-4 text-center">
@@ -279,13 +287,21 @@ export default function DashboardPage() {
       </div>
 
       {/* Filters */}
-      <DashboardFilters
-        dateRange={dateRange}
-        onDateRangeChange={setDateRange}
-        selectedCampaigns={selectedCampaigns}
-        onCampaignsChange={setSelectedCampaigns}
-        campaigns={campaigns}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <DashboardFilters
+          dateRange={dateRange}
+          onDateRangeChange={setDateRange}
+          selectedCampaigns={selectedCampaigns}
+          onCampaignsChange={setSelectedCampaigns}
+          campaigns={campaigns}
+        />
+        {loading && data && (
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted">
+            <RefreshCw className="h-3 w-3 animate-spin" />
+            Atualizando...
+          </span>
+        )}
+      </div>
 
       {/* Hero Revenue Card & Sales Goal Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
