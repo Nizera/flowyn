@@ -27,7 +27,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Flowyn — Checkout para infoprodutores com custo previsivel",
+  title: "Flowyn — Checkout para infoprodutores com custo previsível",
   description: "Venda infoprodutos com checkout transparente, entrega automatica, recebimento via Asaas e taxa Flowyn zero por venda. R$ 97/mes fixo.",
   metadataBase: new URL('https://flowyn.com.br'),
   openGraph: {

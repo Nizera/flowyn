@@ -22,6 +22,7 @@ interface CheckoutFormProps {
   orderBump?: OrderBumpData
   orderBumps?: OrderBumpData[]
   primaryColor?: string
+  guaranteeText?: string
   previewMode?: boolean
   recurring?: boolean
   billingCycle?: string
@@ -42,6 +43,7 @@ export function CheckoutForm({
   orderBump,
   orderBumps = [],
   primaryColor = '#059669',
+  guaranteeText,
   previewMode = false,
   recurring = false,
   billingCycle = 'MONTHLY',
@@ -829,6 +831,13 @@ export function CheckoutForm({
       <p className="text-center text-xs text-muted">
         {paymentMethod === 'pix' ? 'Pagamento seguro processado pela Asaas. Acesso enviado para o seu e-mail após a confirmação.' : 'Pagamento processado pela Asaas. Os dados do cartão não são enviados para a Flowyn.'}
       </p>
+
+      {guaranteeText && (
+        <p className="flex items-start justify-center gap-1.5 text-center text-xs font-semibold text-muted">
+          <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{guaranteeText}</span>
+        </p>
+      )}
     </form>
   )
 }
