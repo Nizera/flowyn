@@ -46,6 +46,18 @@ export function roas(grossRevenue: number, spend: number): number | null {
   return ratioOrNull(grossRevenue, spend)
 }
 
+/**
+ * Custo por conversa iniciada no WhatsApp (definição Meta para CTWA):
+ * gasto das campanhas com conversas / conversas iniciadas. O gasto de
+ * campanhas sem nenhuma conversa NÃO entra no numerador.
+ */
+export function costPerMessagingConversation(
+  spendWithConversations: number,
+  conversationsStarted: number
+): number | null {
+  return ratioOrNull(spendWithConversations, conversationsStarted)
+}
+
 type OrderAmounts = { amount?: unknown; net_value?: unknown }
 
 /** Receita bruta do pedido (inclui bumps). */

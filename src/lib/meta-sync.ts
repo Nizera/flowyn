@@ -453,6 +453,15 @@ export async function syncAccountFull(
   //   =true; se a flag ligar antes da migration, o erro de coluna vira
   //   breakdowns='schema_missing' (warning), sem falhar o sync principal.
   let schemaHasBreakdownDims: boolean | null = null
+  // Coluna de conversas WhatsApp (migration 20261210004): null = ainda não
+  // testada neste sync; false = ausente (upsert refeito sem ela, como antes).
+  let schemaHasMessagingColumn: boolean | null = null
+  const stripMessagingColumn = <T extends { messaging_conversations_started?: unknown }>(rows: T[]) =>
+    rows.map(row => {
+      const copy = { ...row }
+      delete copy.messaging_conversations_started
+      return copy
+    })
   const AGGREGATE_CONFLICT =
     'ad_account_id,campaign_id,ad_set_id,ad_id,insight_level,date'
   const BREAKDOWN_CONFLICT =
@@ -469,11 +478,10 @@ export async function syncAccountFull(
       const purchases = extractActions(row.actions, 'purchase')
       const purchaseValue = extractActionValues(row.action_values, 'purchase')
       const leadCount = extractActions(row.actions, 'lead')
-      // Conversas WhatsApp iniciadas (campanhas CTWA). PENDÊNCIA: não há
-      // coluna em ad_insights_cache para isso (leads é outra métrica e é
-      // INTEGER) — sem migration nova, o valor só entra no filtro de linha
-      // ativa abaixo e é removido antes do upsert. Não rotular compras
-      // (conversions) como "resultado geral" enquanto isso não for gravado.
+      // Conversas WhatsApp iniciadas (campanhas CTWA), gravadas na coluna
+      // messaging_conversations_started (migration 20261210004). Pré-migration
+      // o upsert falha por coluna ausente e o batch é refeito sem a coluna
+      // (ver retry abaixo) — o sync segue como antes, sem perder o restante.
       const messagingConversations = extractActions(
         row.actions,
         'onsite_conversion.messaging_conversation_started_7d'
@@ -511,8 +519,7 @@ export async function syncAccountFull(
         engagement_rate_ranking: row.engagement_rate_ranking || null,
         conversion_rate_ranking: row.conversion_rate_ranking || null,
         date: row.date_start,
-        // Interno: removido antes do upsert (sem coluna — ver acima).
-        _messaging_conversations: messagingConversations,
+        messaging_conversations_started: messagingConversations,
       }
       if (!withDims) return base
       return {
@@ -534,20 +541,38 @@ export async function syncAccountFull(
           row.landing_page_views > 0 ||
           row.initiate_checkout > 0 ||
           row.add_to_cart > 0 ||
-          row._messaging_conversations > 0)
+          row.messaging_conversations_started > 0)
       )
     }
 
     for (let i = 0; i < rows.length; i += BATCH_SIZE) {
       const slice = rows.slice(i, i + BATCH_SIZE)
       const withDims = breakdown || schemaHasBreakdownDims === true
-      let batch = slice.map(row => mapRow(row, withDims)).filter(isActiveRow)
-        .map(({ _messaging_conversations: _mc, ...rest }) => rest)
+      const mapped = slice.map(row => mapRow(row, withDims)).filter(isActiveRow)
+      let batch = schemaHasMessagingColumn === false ? stripMessagingColumn(mapped) : mapped
       if (batch.length === 0) continue
 
       let { error } = await supabase
         .from('ad_insights_cache')
         .upsert(batch, { onConflict: withDims ? BREAKDOWN_CONFLICT : AGGREGATE_CONFLICT })
+
+      // Pré-migration das conversas: coluna ausente → refaz o batch sem ela
+      // (comportamento anterior) e não tenta de novo neste sync.
+      if (
+        error &&
+        schemaHasMessagingColumn !== false &&
+        /messaging_conversations_started|column .* does not exist|Could not find the .* column|schema cache/i.test(
+          error.message
+        )
+      ) {
+        schemaHasMessagingColumn = false
+        batch = stripMessagingColumn(mapped)
+        ;({ error } = await supabase
+          .from('ad_insights_cache')
+          .upsert(batch, { onConflict: withDims ? BREAKDOWN_CONFLICT : AGGREGATE_CONFLICT }))
+      } else if (!error) {
+        schemaHasMessagingColumn = true
+      }
 
       // Pós-migration: unique antiga não existe mais; retry com dimensões.
       if (
@@ -556,11 +581,12 @@ export async function syncAccountFull(
         /no unique or exclusion constraint|42P10/i.test(error.message)
       ) {
         schemaHasBreakdownDims = true
-        batch = slice.map(row => mapRow(row, true)).filter(isActiveRow)
-          .map(({ _messaging_conversations: _mc, ...rest }) => rest)
+        const mappedDims = slice.map(row => mapRow(row, true)).filter(isActiveRow)
+        batch = schemaHasMessagingColumn === false ? stripMessagingColumn(mappedDims) : mappedDims
         ;({ error } = await supabase
           .from('ad_insights_cache')
           .upsert(batch, { onConflict: BREAKDOWN_CONFLICT }))
+        if (!error) schemaHasMessagingColumn = true
       }
 
       if (error) {

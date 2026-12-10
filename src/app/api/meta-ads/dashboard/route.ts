@@ -4,7 +4,7 @@ import { createAdminClient } from '@/utils/supabase/admin'
 import { todayBr } from '@/lib/date-br'
 import { matchTrackingToEntities, type AttributionEntities } from '@/lib/attribution-match'
 import {
-  toNumber, ratioOrNull, ctrAll, cpcAll, cpm, cpa, roas as roasOf,
+  toNumber, ratioOrNull, ctrAll, cpcAll, cpm, cpa, roas as roasOf, costPerMessagingConversation,
   orderGross, orderNet, isWhatsAppTracking, isCtwaTracking,
   periodBoundsBr, brDateKey, eachDay, isAggregatedInsightRow,
 } from '@/lib/dashboard-metrics'
@@ -31,6 +31,7 @@ type InsightRow = {
   impressions: number | null
   clicks: number | null
   date: string
+  messaging_conversations_started?: string | number | null
   publisher_platform?: string | null
   platform_position?: string | null
   impression_device?: string | null
@@ -166,12 +167,10 @@ export async function GET(req: NextRequest) {
     let insights: InsightRow[] = []
     if (ownedAccountIds.length > 0) {
       const accountScope = adAccountId ? [adAccountId] : ownedAccountIds
-      const buildInsightsQuery = (withDims: boolean) => () => {
+      const buildInsightsQuery = (cols: string) => () => {
         let query = admin
           .from('ad_insights_cache')
-          .select(withDims
-            ? 'ad_account_id, campaign_id, campaign_name, spend, impressions, clicks, date, publisher_platform, platform_position, impression_device'
-            : 'ad_account_id, campaign_id, campaign_name, spend, impressions, clicks, date')
+          .select(cols)
           .eq('insight_level', 'campaign')
           .in('ad_account_id', accountScope)
           .gte('date', startDate)
@@ -181,13 +180,22 @@ export async function GET(req: NextRequest) {
         if (selectedCampaignIds) query = query.in('campaign_id', [...selectedCampaignIds])
         return query
       }
+      const BASE_COLS = 'ad_account_id, campaign_id, campaign_name, spend, impressions, clicks, date'
+      const DIM_COLS = 'publisher_platform, platform_position, impression_device'
+      const MSG_COL = 'messaging_conversations_started'
       try {
-        insights = await fetchAllPages<InsightRow>(buildInsightsQuery(true))
+        insights = await fetchAllPages<InsightRow>(buildInsightsQuery(`${BASE_COLS}, ${MSG_COL}, ${DIM_COLS}`))
       } catch (err) {
-        // Colunas de breakdown podem não existir ainda (migration pendente):
-        // nesse caso todas as linhas são agregadas por definição.
-        if (!/publisher_platform|platform_position|impression_device|column/i.test(String(err))) throw err
-        insights = await fetchAllPages<InsightRow>(buildInsightsQuery(false))
+        // Colunas de breakdown e/ou de conversas podem não existir ainda
+        // (migrations pendentes): degrada em cascata até o select mínimo.
+        // Sem as colunas de breakdown, todas as linhas são agregadas.
+        if (!/publisher_platform|platform_position|impression_device|messaging_conversations_started|column/i.test(String(err))) throw err
+        try {
+          insights = await fetchAllPages<InsightRow>(buildInsightsQuery(`${BASE_COLS}, ${DIM_COLS}`))
+        } catch (err2) {
+          if (!/publisher_platform|platform_position|impression_device|messaging_conversations_started|column/i.test(String(err2))) throw err2
+          insights = await fetchAllPages<InsightRow>(buildInsightsQuery(BASE_COLS))
+        }
       }
       insights = insights.filter(i => isAggregatedInsightRow(i) && !disabledCampaignIds.has(i.campaign_id))
     }
@@ -293,6 +301,7 @@ export async function GET(req: NextRequest) {
       spend: number
       impressions: number
       clicks: number
+      messaging_conversations: number
     }
     const campaignSpendMap = new Map<string, CampaignAgg>()
     const spendByDay = new Map<string, number>()
@@ -306,12 +315,14 @@ export async function GET(req: NextRequest) {
           spend: 0,
           impressions: 0,
           clicks: 0,
+          messaging_conversations: 0,
         }
         campaignSpendMap.set(insight.campaign_id, entry)
       }
       entry.spend += spend
       entry.impressions += insight.impressions || 0
       entry.clicks += insight.clicks || 0
+      entry.messaging_conversations += toNumber(insight.messaging_conversations_started)
       spendByDay.set(insight.date, (spendByDay.get(insight.date) || 0) + spend)
     }
     // Campanhas com pedidos atribuídos mas sem insight no período também
@@ -324,6 +335,7 @@ export async function GET(req: NextRequest) {
           spend: 0,
           impressions: 0,
           clicks: 0,
+          messaging_conversations: 0,
         })
       }
     }
@@ -331,6 +343,14 @@ export async function GET(req: NextRequest) {
     const totalSpend = [...campaignSpendMap.values()].reduce((sum, c) => sum + c.spend, 0)
     const totalImpressions = [...campaignSpendMap.values()].reduce((sum, c) => sum + c.impressions, 0)
     const totalClicks = [...campaignSpendMap.values()].reduce((sum, c) => sum + c.clicks, 0)
+    // Conversas WhatsApp iniciadas (CTWA): custo/conversa usa só o gasto das
+    // campanhas que tiveram conversas — definição da Meta, sem diluir com
+    // campanhas de outro objetivo.
+    const totalMessagingConversations = [...campaignSpendMap.values()]
+      .reduce((sum, c) => sum + c.messaging_conversations, 0)
+    const spendWithConversations = [...campaignSpendMap.values()]
+      .filter(c => c.messaging_conversations > 0)
+      .reduce((sum, c) => sum + c.spend, 0)
 
     // 9. Lucro: líquido rastreado − gasto − imposto % sobre o BRUTO rastreado
     //    − custos. Custo fixo (sem product_id) uma única vez; custo por
@@ -460,6 +480,8 @@ export async function GET(req: NextRequest) {
         chargeback_revenue: chargebackRevenue,
         total_impressions: totalImpressions,
         total_clicks: totalClicks,
+        total_messaging_conversations: totalMessagingConversations,
+        cost_per_messaging_conversation: costPerMessagingConversation(spendWithConversations, totalMessagingConversations),
         aggregate_ctr: ctrAll(totalClicks, totalImpressions),
         aggregate_cpc: cpcAll(totalSpend, totalClicks),
         aggregate_cpm: cpm(totalSpend, totalImpressions),

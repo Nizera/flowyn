@@ -51,6 +51,8 @@ interface Summary {
   chargeback_revenue: number
   total_impressions: number
   total_clicks: number
+  total_messaging_conversations: number
+  cost_per_messaging_conversation: number | null
   aggregate_ctr: number | null
   aggregate_cpc: number | null
   aggregate_cpm: number | null
@@ -97,6 +99,7 @@ const EMPTY_SUMMARY: Summary = {
   roas: null, net_profit: 0, total_orders: 0, pending_revenue: 0, refunded_revenue: 0,
   profit_margin: null, arpu: null, ticket_medio: null, chargeback_rate: null, chargeback_count: 0,
   chargeback_revenue: 0, total_impressions: 0, total_clicks: 0,
+  total_messaging_conversations: 0, cost_per_messaging_conversation: null,
   aggregate_ctr: null, aggregate_cpc: null, aggregate_cpm: null,
   total_taxes: 0, total_production_costs: 0, roi: null,
 }
@@ -457,6 +460,20 @@ export default function DashboardPage() {
           <h2 id="dashboard-aquisicao" className="text-base font-black text-foreground">Aquisição</h2>
           <p className="text-xs text-muted">De onde vêm as vendas e quanto custa trazê-las.</p>
         </div>
+        {(s.total_messaging_conversations ?? 0) > 0 && (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            <KpiCard
+              label="Conversas no WhatsApp"
+              subtitle="Iniciadas via anúncio (CTWA)"
+              value={(s.total_messaging_conversations ?? 0).toLocaleString('pt-BR')}
+            />
+            <KpiCard
+              label="Custo por conversa"
+              subtitle="Gasto das campanhas com conversas ÷ conversas"
+              value={s.cost_per_messaging_conversation === null || s.cost_per_messaging_conversation === undefined ? '—' : currency(s.cost_per_messaging_conversation)}
+            />
+          </div>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Conversion Funnel */}
         <section>
