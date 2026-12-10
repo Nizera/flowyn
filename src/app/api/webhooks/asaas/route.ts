@@ -5,6 +5,7 @@ import { enforcePlanLimits } from '@/lib/subscription'
 import { retrievePayment } from '@/lib/asaas'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { safeTokenEqual } from '@/lib/safe-bearer-compare'
+import { checkStaticPixPayment, isStaticPixOrder } from '@/lib/wa-static-pix'
 
 const PAID_EVENTS = new Set(['PAYMENT_CONFIRMED', 'PAYMENT_RECEIVED', 'PAYMENT_RECEIVED_IN_CASH'])
 const FAILED_EVENTS = new Set([
@@ -56,6 +57,7 @@ type PaymentPayload = {
   authorizationId?: unknown
   authorizationStatus?: unknown
   customerId?: unknown
+  pixQrCodeId?: unknown
 }
 
 function safeErrorMessage(error: unknown) {
@@ -79,6 +81,7 @@ function sanitizePayload(eventType: string, payment: PaymentPayload) {
       billingType: payment.billingType ? String(payment.billingType) : null,
       value: typeof payment.value === 'number' ? payment.value : null,
       subscription: payment.subscription ? String(payment.subscription) : null,
+      pixQrCodeId: payment.pixQrCodeId ? String(payment.pixQrCodeId) : null,
     },
   }
 }
@@ -133,6 +136,18 @@ export async function POST(req: NextRequest) {
   }
 
   const supabase = createAdminClient()
+  // Pix estático sem dados: a cobrança criada pela Asaas pode não trazer o
+  // externalReference do pedido; o vínculo é o pixQrCodeId gravado nele.
+  let resolvedOrderId = orderId
+  const pixQrCodeId = payment.pixQrCodeId ? String(payment.pixQrCodeId) : null
+  if (!resolvedOrderId && pixQrCodeId) {
+    const { data: staticOrder } = await supabase
+      .from('orders')
+      .select('id')
+      .eq('tracking_params->>pix_qr_code_id', pixQrCodeId)
+      .maybeSingle()
+    resolvedOrderId = staticOrder?.id ?? null
+  }
   const sanitizedPayload = sanitizePayload(eventType, payment)
   const { error: insertError } = await supabase
     .from('asaas_webhook_events')
@@ -140,7 +155,7 @@ export async function POST(req: NextRequest) {
       event_id: eventId,
       event_type: eventType,
       payment_id: paymentId,
-      order_id: orderId,
+      order_id: resolvedOrderId,
       payload: sanitizedPayload,
       status: 'pending',
     })
@@ -233,7 +248,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ received: true })
     }
 
-    if (!platformSubscriptionHandled && orderId && paymentId) {
+    if (!platformSubscriptionHandled && resolvedOrderId && paymentId) {
       // Check if this is a WhatsApp PIX payment (externalReference starts with "wa_")
       const extRef = payment.externalReference ? String(payment.externalReference) : ''
       if (extRef.startsWith('wa_')) {
@@ -259,25 +274,25 @@ export async function POST(req: NextRequest) {
       if (orderStatus) orderUpdate.status = orderStatus
       if (transferStatus) orderUpdate.transfer_status = transferStatus
 
-      await supabase.from('orders').update(orderUpdate).eq('id', orderId)
+      await supabase.from('orders').update(orderUpdate).eq('id', resolvedOrderId)
     }
 
-    if (!platformSubscriptionHandled && orderId && PAID_EVENTS.has(eventType)) {
+    if (!platformSubscriptionHandled && resolvedOrderId && PAID_EVENTS.has(eventType)) {
       const { data: orderAmountRow } = await supabase
         .from('orders')
         .select('amount')
-        .eq('id', orderId)
+        .eq('id', resolvedOrderId)
         .maybeSingle()
 
       const expectedAmount = orderAmountRow ? Number(orderAmountRow.amount) : null
 
       let webhookApiKey = process.env.ASAAS_API_KEY!
 
-      if (orderId) {
+      if (resolvedOrderId) {
         const { data: orderForKey } = await supabase
           .from('orders')
           .select('product_id')
-          .eq('id', orderId)
+          .eq('id', resolvedOrderId)
           .maybeSingle()
 
         if (orderForKey?.product_id) {
@@ -305,10 +320,12 @@ export async function POST(req: NextRequest) {
 
       let verifiedValue: number | null = null
       let verifiedStatus: string | null = null
+      let verifiedPixQrCodeId: string | null = null
       try {
         const asaasPayment = await retrievePayment(paymentId!, webhookApiKey)
         verifiedValue = Number(asaasPayment.value)
         verifiedStatus = asaasPayment.status ? String(asaasPayment.status) : null
+        verifiedPixQrCodeId = asaasPayment.pixQrCodeId ? String(asaasPayment.pixQrCodeId) : pixQrCodeId
       } catch (verificationError) {
         const currentAttempts = Number(claimedEvent.attempt_count || 0) + 1
         const isMaxAttempts = currentAttempts >= 3
@@ -316,7 +333,7 @@ export async function POST(req: NextRequest) {
         await supabase.from('security_audit_log').insert({
           action: 'WEBHOOK_PAYMENT_VERIFICATION_FAILED',
           entity_type: 'order',
-          entity_id: orderId,
+          entity_id: resolvedOrderId,
           metadata: {
             payment_id: paymentId,
             event_type: eventType,
@@ -340,7 +357,7 @@ export async function POST(req: NextRequest) {
         await supabase.from('security_audit_log').insert({
           action: 'WEBHOOK_PAYMENT_VERIFICATION_FAILED',
           entity_type: 'order',
-          entity_id: orderId,
+          entity_id: resolvedOrderId,
           metadata: { payment_id: paymentId, reason: 'invalid_value_type', verified_value: verifiedValue },
         })
         await supabase
@@ -354,11 +371,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ received: true })
       }
 
-      if (!verifiedStatus || !PAID_EVENTS.has(verifiedStatus)) {
+      if (!verifiedStatus || !['CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'].includes(verifiedStatus)) {
         await supabase.from('security_audit_log').insert({
           action: 'WEBHOOK_PAYMENT_VERIFICATION_FAILED',
           entity_type: 'order',
-          entity_id: orderId,
+          entity_id: resolvedOrderId,
           metadata: {
             payment_id: paymentId,
             event_type: eventType,
@@ -380,24 +397,46 @@ export async function POST(req: NextRequest) {
 
       const paidAmount = verifiedValue
 
-      if (expectedAmount === null || paidAmount === null || Math.abs(expectedAmount - paidAmount) > 0.01) {
+      const { data: orderTrackingRow } = await supabase
+        .from('orders')
+        .select('tracking_params')
+        .eq('id', resolvedOrderId)
+        .maybeSingle()
+      const staticCheck = isStaticPixOrder(orderTrackingRow?.tracking_params)
+        ? checkStaticPixPayment({
+            expectedPixQrCodeId: (orderTrackingRow?.tracking_params as Record<string, unknown> | null)?.pix_qr_code_id as string | undefined,
+            verifiedPixQrCodeId,
+            expectedAmount,
+            verifiedValue: paidAmount,
+            verifiedStatus,
+          })
+        : null
+
+      if (staticCheck && !staticCheck.ok) {
+        await supabase.from('security_audit_log').insert({
+          action: 'STATIC_PIX_PAYMENT_REJECTED',
+          entity_type: 'order',
+          entity_id: resolvedOrderId,
+          metadata: { payment_id: paymentId, reason: staticCheck.reason, expected_amount: expectedAmount, paid_amount: paidAmount },
+        })
+      } else if (expectedAmount === null || paidAmount === null || Math.abs(expectedAmount - paidAmount) > 0.01) {
         await supabase.from('security_audit_log').insert({
           action: 'PAYMENT_VALUE_MISMATCH',
           entity_type: 'order',
-          entity_id: orderId,
+          entity_id: resolvedOrderId,
           metadata: { payment_id: paymentId, expected_amount: expectedAmount, paid_amount: paidAmount },
         })
       } else {
-        await fulfillPaidOrder(supabase, orderId, verifiedStatus)
+        await fulfillPaidOrder(supabase, resolvedOrderId, verifiedStatus)
       }
     }
 
-    if (!platformSubscriptionHandled && orderId && (REFUND_EVENTS.has(eventType) || CHARGEBACK_EVENTS.has(eventType) || SPLIT_EVENTS.has(eventType))) {
-      const revokeResult = await revokePaidOrder(supabase, orderId, eventType)
+    if (!platformSubscriptionHandled && resolvedOrderId && (REFUND_EVENTS.has(eventType) || CHARGEBACK_EVENTS.has(eventType) || SPLIT_EVENTS.has(eventType))) {
+      const revokeResult = await revokePaidOrder(supabase, resolvedOrderId, eventType)
       await supabase.from('security_audit_log').insert({
         action: eventType,
         entity_type: 'order',
-        entity_id: orderId,
+        entity_id: resolvedOrderId,
         metadata: { payment_id: paymentId, access_revoked: !revokeResult.skipped },
       })
     }
@@ -463,7 +502,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (PIX_AUTOMATIC_PAYMENT_FAILED.has(eventType) || OVERDUE_EVENTS.has(eventType)) {
-      if (orderId) {
+      if (resolvedOrderId) {
         await supabase
           .from('orders')
           .update({
@@ -471,12 +510,12 @@ export async function POST(req: NextRequest) {
             status: 'failed',
             updated_at: new Date().toISOString(),
           })
-          .eq('id', orderId)
+          .eq('id', resolvedOrderId)
 
         const { data: failedOrder } = await supabase
           .from('orders')
           .select('product_id, pix_authorization_id')
-          .eq('id', orderId)
+          .eq('id', resolvedOrderId)
           .maybeSingle()
 
         if (failedOrder?.pix_authorization_id) {

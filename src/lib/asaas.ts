@@ -280,7 +280,7 @@ export async function cancelSubscription(subscriptionId: string, apiKey: string)
 }
 
 export async function retrievePayment(paymentId: string, apiKey: string) {
-  return asaasRequest<{ id: string; status: string; value: number; netValue?: number; externalReference?: string }>(
+  return asaasRequest<{ id: string; status: string; value: number; netValue?: number; externalReference?: string; pixQrCodeId?: string }>(
     `/payments/${paymentId}`,
     { apiKey }
   )
@@ -319,6 +319,38 @@ export async function getPixQrCode(paymentId: string, apiKey: string) {
     payload: string
     expirationDate: string
   }>(`/payments/${paymentId}/pixQrCode`, { apiKey })
+}
+
+export async function listPixAddressKeys(apiKey: string) {
+  return asaasRequest<{
+    data?: Array<{ id?: string; key?: string; type?: string; status?: string }>
+  }>('/pix/addressKeys?status=ACTIVE&limit=100', { apiKey })
+}
+
+// QR Code Pix estático: não cria cliente nem cobrança prévia. Quando o
+// pagamento entra, a Asaas cria a cobrança e o webhook traz pixQrCodeId.
+export async function createStaticPixQrCode(
+  payload: {
+    addressKey: string
+    description?: string
+    value: number
+    format?: 'ALL' | 'IMAGE' | 'PAYLOAD'
+    expirationSeconds: number
+    allowsMultiplePayments: false
+    externalReference?: string
+  },
+  apiKey: string
+) {
+  return asaasRequest<{
+    id: string
+    payload?: string
+    encodedImage?: string
+    expirationDate?: string
+  }>('/pix/qrCodes/static', {
+    apiKey,
+    method: 'POST',
+    body: payload,
+  })
 }
 
 export async function retrieveBalance(apiKey: string) {
