@@ -1,12 +1,13 @@
 import { createHash, timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { authenticateAgentToken, extractBearerToken, hasScope, type AgentAuth } from '@/lib/agent-tokens'
-import { createCustomer, createPixPayment, getPixQrCode, onlyDigits } from '@/lib/asaas'
+import { createCustomer, createPixPayment, createStaticPixQrCode, getPixQrCode, listPixAddressKeys, onlyDigits } from '@/lib/asaas'
 import { decryptApiKey } from '@/lib/encryption'
 import { hashIdentifier } from '@/lib/hash'
 import { getPlatformAccess } from '@/lib/platform-access'
 import { isValidCpfCnpj, isValidEmail, isValidPhone } from '@/lib/validation'
 import { buildWaAgentTrackingParams, isValidCtwaClid } from '@/lib/wa-sales-marking'
+import { isStaticPixExpired, pickPixAddressKey, staticPixExpiresAt, WA_STATIC_PIX_EXPIRATION_SECONDS, WA_STATIC_PIX_MODE } from '@/lib/wa-static-pix'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 // Endpoint for external sales agents (Muse Connect). It reuses the normal
@@ -42,7 +43,7 @@ type PlanRow = {
   name: string
   price: number
   billing_type: string
-  product: { id: string; name: string; owner_id: string; is_public: boolean }
+  product: { id: string; name: string; owner_id: string; is_public: boolean; product_type?: string | null; delivery_url?: string | null; deliverable_file_paths?: string[] | null }
 }
 
 function json(body: Record<string, unknown>, status = 200) {
@@ -97,6 +98,7 @@ type LoadedPlan = {
   plan: PlanRow
   asaasApiKey: string
   split: { walletId: string; percentualValue: number }[]
+  isStandalone: boolean
 }
 
 // Returns the loaded plan/account, 'not_found' when the plan does not exist
@@ -110,7 +112,7 @@ async function loadPlanAndAccount(
 ): Promise<LoadedPlan | 'not_found' | null> {
   const { data: plan, error } = await supabase
     .from('plans')
-    .select('id, name, price, billing_type, product:products(id, name, owner_id, is_public)')
+    .select('id, name, price, billing_type, product:products(id, name, owner_id, is_public, product_type, delivery_url, deliverable_file_paths)')
     .eq('id', planId)
     .single<PlanRow>()
   if (error || !plan || !plan.product) return expectedOwnerId ? 'not_found' : null
@@ -138,7 +140,7 @@ async function loadPlanAndAccount(
     ? []
     : [{ walletId: producerAccount!.wallet_id!, percentualValue: 100 }]
 
-  return { plan, asaasApiKey, split }
+  return { plan, asaasApiKey, split, isStandalone }
 }
 
 // Same bump availability rule as the normal checkout: bumps of the product
@@ -153,6 +155,235 @@ async function loadAvailableBumps(supabase: ReturnType<typeof createAdminClient>
   return ((data ?? []) as BumpRow[]).filter(bump => {
     if (!bump.plan_ids || !Array.isArray(bump.plan_ids) || bump.plan_ids.length === 0) return true
     return bump.plan_ids.includes(planId)
+  })
+}
+
+
+
+async function buildMaterialLinks(supabase: ReturnType<typeof createAdminClient>, plan: PlanRow) {
+  const links: { label: string; url: string }[] = []
+  if (plan.product.delivery_url) {
+    links.push({ label: plan.product.name, url: plan.product.delivery_url })
+  }
+  if (Array.isArray(plan.product.deliverable_file_paths)) {
+    for (const path of plan.product.deliverable_file_paths) {
+      const { data: signed } = await supabase.storage.from('product-files').createSignedUrl(path, 60 * 60 * 2)
+      if (signed?.signedUrl) {
+        links.push({ label: path.split('/').pop() || plan.product.name, url: signed.signedUrl })
+      }
+    }
+  }
+  return links
+}
+
+// Modo "material antes do pagamento": Pix sem nome/CPF/e-mail do comprador.
+// QR estático único por pedido na conta Asaas do próprio produtor
+// (standalone); subconta com split não é suportada nesta versão porque o
+// QR estático não tem split e o dinheiro cairia na conta da plataforma.
+// Só produto principal, sem order bumps. O agente entrega o material com
+// os links assinados retornados e depois consulta o status pelo order_id.
+async function handleStaticPix(
+  supabase: ReturnType<typeof createAdminClient>,
+  authContext: AuthContext,
+  body: Record<string, unknown>,
+  customerPhone: string,
+  idempotencyKey: string,
+  ctwaClid: string | null,
+) {
+  if (!isValidPhone(customerPhone)) return json({ error: 'Informe um telefone valido.' }, 400)
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+    return json({ error: 'Chave de idempotencia invalida.' }, 400)
+  }
+  if (Array.isArray(body.selected_order_bump_ids) && body.selected_order_bump_ids.length > 0) {
+    return json({ error: 'Order bumps nao sao suportados neste modo de Pix.' }, 400)
+  }
+
+  let requestedPlanId = process.env.WA_AGENT_PLAN_ID?.trim() || DEFAULT_PLAN_ID
+  if (authContext.mode === 'producer') {
+    requestedPlanId = String(body.plan_id || '').trim()
+    if (!UUID_PATTERN.test(requestedPlanId)) {
+      return json({ error: 'Informe o plan_id de um produto seu. Liste com GET ?products=1.' }, 400)
+    }
+  }
+
+  const loaded = await loadPlanAndAccount(
+    supabase,
+    requestedPlanId,
+    authContext.mode === 'producer' ? authContext.auth.userId : undefined,
+  )
+  if (loaded === 'not_found') return json({ error: 'Produto nao encontrado.' }, 404)
+  if (!loaded) return json({ error: 'Checkout indisponivel.' }, 409)
+  const { plan, asaasApiKey, isStandalone } = loaded
+  if (!isStandalone) {
+    return json({ error: 'Pix sem dados disponivel apenas para conta Asaas propria do produtor.' }, 409)
+  }
+  if (plan.product.product_type === 'course' || plan.product.product_type === 'mentoria') {
+    return json({ error: 'Pix sem dados nao disponivel para produto com acesso por e-mail.' }, 409)
+  }
+  const amount = Number(Number(plan.price).toFixed(2))
+  if (!Number.isFinite(amount) || amount < 5) return json({ error: 'Valor invalido.' }, 400)
+
+  const { data: existing } = await supabase
+    .from('orders')
+    .select('id, status, asaas_payment_id, asaas_status, amount, tracking_params')
+    .eq('plan_id', plan.id)
+    .eq('tracking_params->>wa_agent_idempotency_key', idempotencyKey)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (existing) {
+    const tracking = (existing.tracking_params ?? {}) as Record<string, unknown>
+    if (tracking.wa_pix_mode !== WA_STATIC_PIX_MODE) {
+      return json({ error: 'Chave de idempotencia ja usada em outro modo de Pix. Use uma nova chave.', order_id: existing.id }, 409)
+    }
+    if (existing.status === 'paid' || PAID_STATUSES.has(existing.asaas_status || '')) {
+      return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, idempotent: true })
+    }
+    if (existing.status === 'pending' && typeof tracking.pix_payload === 'string' && !isStaticPixExpired(tracking, Date.now())) {
+      return json({
+        order_id: existing.id,
+        status: 'pending',
+        paid: false,
+        amount: existing.amount,
+        pix_copy_paste: tracking.pix_payload,
+        expires_at: typeof tracking.pix_expires_at === 'string' ? tracking.pix_expires_at : null,
+        material_links: await buildMaterialLinks(supabase, plan),
+        idempotent: true,
+      })
+    }
+    return json({ error: 'Cobrança anterior encerrada. Use uma nova chave.', order_id: existing.id, status: existing.asaas_status || existing.status }, 409)
+  }
+
+  const { data: withinRateLimit, error: rateLimitError } = await supabase.rpc('consume_rate_limit', {
+    requested_bucket: 'wa_agent_pix',
+    requested_identifier_hash: await hashIdentifier(customerPhone),
+    max_requests: 6,
+    window_seconds: 3600,
+  })
+  if (rateLimitError) return json({ error: 'Servico temporariamente indisponivel.' }, 503)
+  if (!withinRateLimit) return json({ error: 'Muitas cobrancas para este numero. Aguarde.' }, 429)
+
+  if (authContext.mode === 'producer') {
+    const { data: withinProducerLimit, error: producerLimitError } = await supabase.rpc('consume_rate_limit', {
+      requested_bucket: 'agent_pix_producer',
+      requested_identifier_hash: await hashIdentifier(authContext.auth.userId),
+      max_requests: 120,
+      window_seconds: 3600,
+    })
+    if (producerLimitError) return json({ error: 'Servico temporariamente indisponivel.' }, 503)
+    if (!withinProducerLimit) return json({ error: 'Limite de cobrancas do agente atingido. Aguarde.' }, 429)
+  }
+
+  const addressKeys = await listPixAddressKeys(asaasApiKey)
+  const addressKey = pickPixAddressKey(addressKeys.data)
+  if (!addressKey) {
+    return json({ error: 'Conta Asaas do produtor sem chave Pix ativa.' }, 409)
+  }
+
+  const expiresAt = staticPixExpiresAt(Date.now())
+  const trackingParams: Record<string, unknown> = {
+    ...buildWaAgentTrackingParams({
+      mode: authContext.mode,
+      userId: authContext.mode === 'producer' ? authContext.auth.userId : undefined,
+      idempotencyKey,
+      ctwaClid,
+    }),
+    wa_pix_mode: WA_STATIC_PIX_MODE,
+    wa_delivery_before_payment: true,
+    pix_expires_at: expiresAt,
+  }
+
+  const { data: order, error: orderError } = await supabase
+    .from('orders')
+    .insert({
+      product_id: plan.product.id,
+      plan_id: plan.id,
+      affiliate_id: null,
+      customer_name: null,
+      customer_email: null,
+      amount,
+      commission_rate: 0,
+      commission_amount: 0,
+      producer_amount: amount,
+      status: 'pending',
+      payment_provider: 'asaas',
+      tracking_params: trackingParams,
+      client_ip: null,
+      user_agent: authContext.mode === 'legacy' ? 'wa-agent' : 'muse-connect',
+      includes_order_bump: false,
+      order_bump_amount: 0,
+      billing_type: 'one_time',
+    })
+    .select('id')
+    .single()
+
+  if (orderError || !order) {
+    if (orderError?.code === '23505') {
+      const { data: raced } = await supabase
+        .from('orders')
+        .select('id, status, asaas_status, amount')
+        .eq('plan_id', plan.id)
+        .eq('tracking_params->>wa_agent_idempotency_key', idempotencyKey)
+        .maybeSingle()
+      if (raced) {
+        return json({ error: 'Cobrança já registrada para esta chave de idempotencia.', order_id: raced.id, status: raced.asaas_status || raced.status, amount: raced.amount, idempotent: true }, 409)
+      }
+    }
+    console.error('[WA Static Pix] Order insert failed:', orderError?.code)
+    return json({ error: 'Erro ao registrar pedido.' }, 500)
+  }
+
+  const { error: privateError } = await supabase
+    .from('order_customer_private')
+    .insert({ order_id: order.id, customer_name: null, customer_email: null, document_number: null, phone: customerPhone })
+  if (privateError) {
+    await supabase.from('orders').delete().eq('id', order.id)
+    return json({ error: 'Erro ao registrar os dados do pedido.' }, 500)
+  }
+
+  let qr: Awaited<ReturnType<typeof createStaticPixQrCode>>
+  try {
+    qr = await createStaticPixQrCode({
+      addressKey,
+      description: `${plan.product.name} - ${plan.name}`,
+      value: amount,
+      format: 'ALL',
+      expirationSeconds: WA_STATIC_PIX_EXPIRATION_SECONDS,
+      allowsMultiplePayments: false,
+      externalReference: order.id,
+    }, asaasApiKey)
+    if (!qr.id || !qr.payload) throw new Error('static_pix_qrcode_unavailable')
+  } catch (err) {
+    await supabase.from('orders').delete().eq('id', order.id)
+    throw err
+  }
+
+  const { error: trackingError } = await supabase
+    .from('orders')
+    .update({
+      tracking_params: { ...trackingParams, pix_qr_code_id: qr.id, pix_payload: qr.payload },
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', order.id)
+  if (trackingError) {
+    // Sem o pixQrCodeId gravado o webhook não identifica o pedido: não
+    // entrega uma cobrança órfã ao agente.
+    await supabase.from('orders').delete().eq('id', order.id)
+    return json({ error: 'Erro ao registrar pedido.' }, 500)
+  }
+
+  const materialLinks = await buildMaterialLinks(supabase, plan)
+
+  return json({
+    order_id: order.id,
+    status: 'pending',
+    paid: false,
+    amount,
+    pix_copy_paste: qr.payload,
+    pix_qr_code: qr.encodedImage ?? null,
+    expires_at: qr.expirationDate ?? expiresAt,
+    material_links: materialLinks,
   })
 }
 
@@ -190,6 +421,18 @@ export async function POST(req: NextRequest) {
   const ctwaClid = typeof body.ctwa_clid === 'string' ? body.ctwa_clid.trim() : null
   if (body.ctwa_clid !== undefined && body.ctwa_clid !== null && !isValidCtwaClid(ctwaClid)) {
     return json({ error: 'ctwa_clid invalido.' }, 400)
+  }
+
+  if (body.pix_mode === WA_STATIC_PIX_MODE) {
+    try {
+      return await handleStaticPix(supabase, authContext, body, customerPhone, idempotencyKey, ctwaClid)
+    } catch {
+      console.error('[WA Static Pix] Upstream error while creating Pix')
+      return json({ error: 'Erro ao gerar Pix. Tente novamente.' }, 502)
+    }
+  }
+  if (body.pix_mode !== undefined) {
+    return json({ error: 'pix_mode invalido.' }, 400)
   }
 
   if (!customerName || customerName.length < 2 || customerName.length > 120) {
@@ -541,7 +784,7 @@ export async function GET(req: NextRequest) {
   // a producer token only sees orders its own agent created.
   let orderQuery = supabase
     .from('orders')
-    .select('id, status, asaas_status, asaas_payment_id, amount, includes_order_bump, order_bump_amount, created_at, updated_at')
+    .select('id, status, asaas_status, asaas_payment_id, amount, includes_order_bump, order_bump_amount, created_at, updated_at, tracking_params')
     .eq('id', orderId)
   orderQuery = authContext.mode === 'legacy'
     ? orderQuery.eq('tracking_params->>wa_agent', 'ceia-whatsapp')
@@ -553,7 +796,8 @@ export async function GET(req: NextRequest) {
   if (!order) return json({ error: 'Pedido nao encontrado.' }, 404)
 
   const paid = order.status === 'paid' || PAID_STATUSES.has(order.asaas_status || '')
-  const failed = FAILED_STATUSES.has(order.asaas_status || '') || ['cancelled', 'refunded', 'expired'].includes(order.status || '')
+  const expiredStatic = !paid && isStaticPixExpired(order.tracking_params, Date.now())
+  const failed = expiredStatic || FAILED_STATUSES.has(order.asaas_status || '') || ['cancelled', 'refunded', 'expired'].includes(order.status || '')
   return json({
     order_id: order.id,
     payment_id: order.asaas_payment_id,

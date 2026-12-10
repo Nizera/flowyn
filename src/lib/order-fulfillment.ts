@@ -10,6 +10,7 @@ import { sendFirstSaleCertificateEmail } from '@/lib/certificate-email'
 import { sendWebhook } from '@/lib/webhooks'
 import { sendPushToProducer } from '@/lib/push'
 import { confirmCouponReservationForOrder } from '@/lib/coupon-checkout'
+import { isStaticPixOrder } from '@/lib/wa-static-pix'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -267,6 +268,16 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
 
   const deliveryCustomerName = privateCustomer?.customer_name || orderData.customer_name
   const deliveryCustomerEmail = privateCustomer?.customer_email || orderData.customer_email
+  // Material antes do pagamento: o agente já entregou na conversa e não há
+  // e-mail do comprador. Pagamento confirmado só marca a venda e dispara
+  // tracking/notificações; nenhuma entrega por e-mail é tentada.
+  if (isStaticPixOrder(orderData.tracking_params) && !deliveryCustomerEmail) {
+    return {
+      deliveryCustomerEmail: '',
+      deliveryCustomerName: deliveryCustomerName || 'Cliente WhatsApp',
+      privateCustomer,
+    }
+  }
   const appUrl = getAppUrl()
   let platformAccessUrl: string | null = null
 

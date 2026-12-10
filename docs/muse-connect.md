@@ -166,3 +166,32 @@ Preço nunca é você quem define: use só os preços da listagem. A Flowyn cria
 
 Comece verificando meu ambiente e me apresentando o plano do que vai instalar, antes de executar.
 ```
+
+### Pix sem dados do cliente (material antes do pagamento)
+
+Modo opcional para entregar o material na conversa antes do pagamento, sem
+coletar nome, CPF ou e-mail. Só produto principal (sem order bumps), só
+para produtor com conta Asaas própria (standalone) com chave Pix ativa, e
+não para produto com acesso por e-mail (curso/mentoria).
+
+```http
+POST /api/wa/agent/pix
+Content-Type: application/json
+
+{
+  "pix_mode": "static_no_customer_data",
+  "plan_id": "<plan_id da listagem>",
+  "customer_phone": "11999999999",
+  "idempotency_key": "compra-<telefone>-<tentativa>",
+  "ctwa_clid": "<opcional>"
+}
+```
+
+Resposta: `order_id`, `amount`, `pix_copy_paste`, `pix_qr_code`,
+`expires_at` (48h) e `material_links` (arquivos com URL assinada de 2h
+para o agente entregar na conversa). A cobrança é um QR Pix estático
+único por pedido; quando o pagamento entra, a Flowyn identifica o pedido
+pelo `pixQrCodeId`, marca como pago e dispara o tracking. Consulte o
+status com `GET ?order_id=` como no fluxo normal (`pending`, `paid` ou
+`failed` quando expirar). Repetir a mesma `idempotency_key` devolve a
+mesma cobrança enquanto ela estiver válida.
