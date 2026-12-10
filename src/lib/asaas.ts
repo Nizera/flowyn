@@ -120,6 +120,10 @@ export async function asaasRequest<T>(path: string, options: RequestOptions = {}
       method,
       status: response.status,
       requestId: response.headers.get('request-id') || response.headers.get('x-request-id') || null,
+      // Só o código do erro (sem descrição, que pode ecoar dado pessoal).
+      errorCodes: Array.isArray((data as { errors?: Array<{ code?: string }> })?.errors)
+        ? (data as { errors: Array<{ code?: string }> }).errors.map(item => item.code).filter(Boolean)
+        : undefined,
     })
     const error = new Error(normalizeAsaasError(data))
     ;(error as Error & { statusCode?: number }).statusCode = response.status
