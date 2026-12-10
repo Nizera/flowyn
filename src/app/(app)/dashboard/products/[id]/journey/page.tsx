@@ -1,7 +1,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, BookOpen, Building2, CalendarClock, CheckCircle2, CreditCard, FileLock2, Palette, Pencil, Plus, Route, ShoppingBag, Trash2, Users } from 'lucide-react'
+import { ArrowLeft, BookOpen, Building2, CalendarClock, CheckCircle2, CreditCard, FileLock2, Palette, Pencil, Plus, Route, ShoppingBag, Tag, Trash2, Users } from 'lucide-react'
 import { createClient } from '@/utils/supabase/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { getResendClient } from '@/lib/resend'
@@ -532,6 +532,7 @@ function ProductTabs({ productId, active }: { productId: string; active: string 
     { href: `/dashboard/products/${productId}/journey`, label: 'Mentoria', icon: Users, key: 'journey' },
     { href: `/dashboard/products/${productId}/checkout-editor`, label: 'Checkout', icon: Palette, key: 'checkout' },
     { href: `/dashboard/products/${productId}/order-bumps`, label: 'Order Bumps', icon: ShoppingBag, key: 'order-bumps' },
+    { href: `/dashboard/products/${productId}/coupons`, label: 'Cupons', icon: Tag, key: 'coupons' },
   ]
   return (
     <div className="mt-8 flex gap-2 overflow-x-auto border-b border-border">

@@ -86,6 +86,10 @@ export function CheckoutForm({
   const [postalCodeAddress, setPostalCodeAddress] = useState<CepAddress | null>(null)
   const [postalCodeError, setPostalCodeError] = useState<string | null>(null)
   const [searchingPostalCode, setSearchingPostalCode] = useState(false)
+  const [couponCode, setCouponCode] = useState('')
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null)
+  const [couponMessage, setCouponMessage] = useState<string | null>(null)
+  const [applyingCoupon, setApplyingCoupon] = useState(false)
   const [trackingParams, setTrackingParams] = useState<Record<string, string> | undefined>(undefined)
   const [trackingReady, setTrackingReady] = useState(false)
 
@@ -270,7 +274,45 @@ export function CheckoutForm({
     }, 0)
   }, [orderBumps, selectedBumpIds])
 
-  const totalAmount = amount + bumpPrice
+  const subtotalAmount = amount + bumpPrice
+  const couponDiscount = appliedCoupon?.discount ?? 0
+  const totalAmount = Math.max(0, subtotalAmount - couponDiscount)
+
+  async function applyCoupon(code: string, bumpIds: string[]) {
+    if (!code.trim() || previewMode) return
+    setApplyingCoupon(true)
+    setCouponMessage(null)
+    try {
+      const res = await fetch('/api/checkout/coupon', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ plan_id: planId, coupon_code: code, selected_order_bump_ids: bumpIds }),
+      })
+      const data = await res.json()
+      if (data.valid) {
+        setAppliedCoupon({ code: data.code, discount: Number(data.discount_amount) || 0 })
+        setCouponMessage(`Cupom ${data.code} aplicado: -R$ ${money(Number(data.discount_amount) || 0)}`)
+      } else {
+        setAppliedCoupon(null)
+        setCouponMessage(data.message || 'Cupom inválido ou expirado.')
+      }
+    } catch {
+      setAppliedCoupon(null)
+      setCouponMessage('Não foi possível validar o cupom agora.')
+    } finally {
+      setApplyingCoupon(false)
+    }
+  }
+
+  // Bumps mudaram com cupom aplicado: desconto incide sobre o subtotal,
+  // então revalida no servidor para o total exibido continuar exato.
+  function toggleBump(bumpId: string) {
+    const next = new Set(selectedBumpIds)
+    if (next.has(bumpId)) next.delete(bumpId)
+    else next.add(bumpId)
+    setSelectedBumpIds(next)
+    if (appliedCoupon) void applyCoupon(appliedCoupon.code, Array.from(next))
+  }
 
   const cycleMonths = billingCycle === 'QUARTERLY' ? 3 : billingCycle === 'SEMIANNUALLY' ? 6 : billingCycle === 'ANNUALLY' ? 12 : 1
   const maxInstallments = cycleMonths > 1 ? Math.min(cycleMonths, 12) : 1
@@ -350,6 +392,7 @@ export function CheckoutForm({
         customer_phone: customerPhone,
         add_order_bump: selectedBumpIds.size > 0,
         selected_order_bump_ids: Array.from(selectedBumpIds),
+        coupon_code: appliedCoupon?.code || undefined,
         billing_type: paymentMethod === 'pix' ? 'PIX' : 'CREDIT_CARD',
         wa_checkout_ref: new URLSearchParams(window.location.search).get('wa_ref'),
         tracking_params: trackingParams,
@@ -691,15 +734,7 @@ export function CheckoutForm({
             }}
             onClick={() => {
               if (!bump.id) return
-              setSelectedBumpIds(prev => {
-                const next = new Set(prev)
-                if (next.has(bump.id!)) {
-                  next.delete(bump.id!)
-                } else {
-                  next.add(bump.id!)
-                }
-                return next
-              })
+              toggleBump(bump.id)
             }}
           >
             <div className="flex gap-3">
@@ -878,6 +913,55 @@ export function CheckoutForm({
           <p className="mt-2 text-sm leading-6 text-muted">
             Após finalizar, um QR Code PIX será gerado para você pagar diretamente pelo app do seu banco. A confirmação é instantânea.
           </p>
+        </div>
+      )}
+
+      {!recurring && (
+        <div className="rounded-2xl border border-border bg-background p-5">
+          <label htmlFor="coupon_code" className="mb-2 block text-sm font-semibold text-foreground">
+            Cupom de desconto
+          </label>
+          <div className="flex gap-2">
+            <input
+              id="coupon_code"
+              value={couponCode}
+              onChange={e => setCouponCode(e.target.value.toUpperCase())}
+              placeholder="Digite o código"
+              maxLength={40}
+              autoComplete="off"
+              className={`${plainInputClass} flex-1 uppercase`}
+              style={focusStyle}
+            />
+            <button
+              type="button"
+              disabled={applyingCoupon || !couponCode.trim()}
+              onClick={() => void applyCoupon(couponCode, Array.from(selectedBumpIds))}
+              className="shrink-0 rounded-xl border border-border px-4 text-sm font-bold text-foreground transition hover:bg-surface disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {applyingCoupon ? 'Aplicando...' : 'Aplicar'}
+            </button>
+          </div>
+          {couponMessage && (
+            <p role="status" className={`mt-2 text-xs font-medium ${appliedCoupon ? 'text-emerald-700' : 'text-red-600'}`}>
+              {couponMessage}
+            </p>
+          )}
+          {appliedCoupon && (
+            <div className="mt-3 space-y-1 text-sm">
+              <div className="flex justify-between text-muted">
+                <span>Subtotal</span>
+                <span>R$ {money(subtotalAmount)}</span>
+              </div>
+              <div className="flex justify-between font-medium text-emerald-700">
+                <span>Desconto ({appliedCoupon.code})</span>
+                <span>-R$ {money(couponDiscount)}</span>
+              </div>
+              <div className="flex justify-between font-bold text-foreground">
+                <span>Total</span>
+                <span>R$ {money(totalAmount)}</span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

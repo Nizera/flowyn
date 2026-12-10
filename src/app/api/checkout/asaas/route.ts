@@ -10,6 +10,7 @@ import { getClientIp } from '@/lib/client-ip'
 import { registerWaOrderNotice } from '@/lib/wa-order-notices'
 import { verifyOrigin } from '@/lib/csrf'
 import { sanitizeTrackingParams } from '@/lib/tracking-params'
+import { attachCouponReservation, claimCouponReservation, releaseCouponReservation, resolveCoupon } from '@/lib/coupon-checkout'
 
 type PlanProduct = {
   id: string
@@ -62,9 +63,13 @@ export async function POST(req: NextRequest) {
   }
 
   let step = 'init'
+  let couponReservationId: string | null = null
+  let couponPaymentCreated = false
+  let couponSupabase: ReturnType<typeof createAdminClient> | null = null
 
   try {
     const supabase = createAdminClient()
+    couponSupabase = supabase
     const clientIp = getClientIp(req)
     const userAgent = req.headers.get('user-agent') || 'Unknown'
     const { data: withinRateLimit, error: rateLimitError } = await supabase.rpc('consume_rate_limit', {
@@ -236,9 +241,36 @@ export async function POST(req: NextRequest) {
         effectiveBumpIds.push(bumps[0].id)
       }
     }
-    const totalAmount = Number((Number(plan.price) + orderBumpAmount).toFixed(2))
+    const subtotalAmount = Number((Number(plan.price) + orderBumpAmount).toFixed(2))
+
+    // Cupom: desconto sobre o subtotal (produto + bumps), validado e
+    // reservado no servidor. Inválido = venda segue sem desconto.
+    const resolvedCoupon = body.coupon_code
+      ? await resolveCoupon(supabase, {
+          rawCode: body.coupon_code,
+          productId: product.id,
+          productOwnerId: product.owner_id,
+          planId: plan.id,
+          planBillingType: plan.billing_type,
+          subtotal: subtotalAmount,
+        })
+      : null
+    if (resolvedCoupon) {
+      const reservationHours = billingType === 'PIX' ? 25 : 2
+      couponReservationId = await claimCouponReservation(
+        supabase,
+        resolvedCoupon.coupon.id,
+        new Date(Date.now() + reservationHours * 60 * 60 * 1000),
+      )
+      if (!couponReservationId) {
+        return NextResponse.json({ error: 'Este cupom acabou de esgotar. Tente finalizar sem o cupom.' }, { status: 409 })
+      }
+    }
+    const couponDiscountAmount = resolvedCoupon?.discountAmount ?? 0
+    const totalAmount = Number((subtotalAmount - couponDiscountAmount).toFixed(2))
 
     if (!Number.isFinite(Number(plan.price)) || Number(plan.price) < 5 || !Number.isFinite(totalAmount) || totalAmount < 5) {
+      if (couponReservationId) await releaseCouponReservation(supabase, couponReservationId)
       return NextResponse.json({ error: 'O valor minimo e de R$ 5,00.' }, { status: 400 })
     }
 
@@ -255,6 +287,7 @@ export async function POST(req: NextRequest) {
 
     const asaasApiKey = isStandalone ? decryptApiKey(producerAccount!.api_key!) : process.env.ASAAS_API_KEY
     if (!asaasApiKey) {
+      if (couponReservationId) await releaseCouponReservation(supabase, couponReservationId)
       console.error('[Asaas Checkout] No API key available.')
       return NextResponse.json({ error: 'Pagamento indisponível no momento.' }, { status: 503 })
     }
@@ -284,13 +317,27 @@ export async function POST(req: NextRequest) {
         includes_order_bump: orderBumpAmount > 0,
         order_bump_amount: orderBumpAmount,
         billing_type: plan.billing_type === 'recurring' ? 'recurring' : 'one_time',
+        // Colunas do cupom só quando há cupom válido (pós-migration);
+        // sem cupom o insert é idêntico ao anterior.
+        ...(resolvedCoupon
+          ? {
+              coupon_id: resolvedCoupon.coupon.id,
+              coupon_code: resolvedCoupon.coupon.code,
+              coupon_discount_amount: couponDiscountAmount,
+            }
+          : {}),
       })
       .select('id')
       .single()
 
     if (orderError || !order) {
+      if (couponReservationId) await releaseCouponReservation(supabase, couponReservationId)
       console.error('[Asaas Checkout] Order insert failed:', JSON.stringify({ code: orderError?.code, message: orderError?.message, details: orderError?.details, hint: orderError?.hint }))
       return NextResponse.json({ error: 'Erro ao registrar pedido.' }, { status: 500 })
+    }
+
+    if (couponReservationId) {
+      await attachCouponReservation(supabase, couponReservationId, order.id)
     }
 
     const { error: privateCustomerError } = await supabase
@@ -305,6 +352,7 @@ export async function POST(req: NextRequest) {
 
     if (privateCustomerError) {
       console.error('[Asaas Checkout] Private customer insert failed:', JSON.stringify({ code: privateCustomerError?.code, message: privateCustomerError?.message, details: privateCustomerError?.details }))
+      if (couponReservationId) await releaseCouponReservation(supabase, couponReservationId)
       await supabase.from('orders').delete().eq('id', order.id)
       return NextResponse.json({ error: 'Erro ao registrar os dados do pedido.' }, { status: 500 })
     }
@@ -330,7 +378,8 @@ export async function POST(req: NextRequest) {
     if (billingType === 'PIX') {
       if (plan.billing_type === 'recurring') {
         const planCycle = (plan.billing_cycle || 'MONTHLY') as 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUALLY' | 'ANNUALLY'
-        const authorization = await createPixAutomaticAuthorization({
+      couponPaymentCreated = true
+      const authorization = await createPixAutomaticAuthorization({
           customerId: asaasCustomer.id,
           frequency: planCycle,
           contractId: order.id,
@@ -383,6 +432,7 @@ export async function POST(req: NextRequest) {
         })
       }
 
+      couponPaymentCreated = true
       const payment = await createPixPayment({
         customer: asaasCustomer.id,
         billingType: 'PIX',
@@ -435,7 +485,8 @@ export async function POST(req: NextRequest) {
       const installmentCount = Number(body.installment_count) || 0
 
       if (installmentCount >= 2 && planCycle !== 'MONTHLY') {
-        const installmentPayment = await createCreditCardInstallment({
+      couponPaymentCreated = true
+      const installmentPayment = await createCreditCardInstallment({
           customer: asaasCustomer.id,
           billingType: 'CREDIT_CARD',
           value: totalAmount,
@@ -492,6 +543,7 @@ export async function POST(req: NextRequest) {
         }, { headers: { 'Cache-Control': 'no-store, private', Pragma: 'no-cache' } })
       }
 
+      couponPaymentCreated = true
       const subscription = await createCreditCardSubscription({
         customer: asaasCustomer.id,
         billingType: 'CREDIT_CARD',
@@ -542,7 +594,8 @@ export async function POST(req: NextRequest) {
       }, { headers: { 'Cache-Control': 'no-store, private', Pragma: 'no-cache' } })
     }
 
-    const payment = await createCreditCardPayment({
+      couponPaymentCreated = true
+      const payment = await createCreditCardPayment({
       customer: asaasCustomer.id,
       billingType: 'CREDIT_CARD',
       value: totalAmount,
@@ -592,6 +645,9 @@ export async function POST(req: NextRequest) {
       invoice_url: payment.invoiceUrl,
     }, { headers: { 'Cache-Control': 'no-store, private', Pragma: 'no-cache' } })
   } catch (err: unknown) {
+    if (couponReservationId && couponSupabase && !couponPaymentCreated) {
+      await releaseCouponReservation(couponSupabase, couponReservationId).catch(() => {})
+    }
     const message = err instanceof Error ? err.message : String(err)
     const errName = err instanceof Error ? err.name : typeof err
     console.error('[Asaas Checkout] Error:', { step, errName, message: message.slice(0, 200) })
