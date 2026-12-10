@@ -73,24 +73,26 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
 
   if (loading) {
     return (
-      <div className="bg-card p-5 rounded-2xl border border-border shadow-sm">
+      <div className="bg-card p-5 rounded-2xl border border-border shadow-sm h-full" aria-busy="true" aria-label="Carregando funil de conversão">
         <h3 className="font-bold mb-4 text-sm text-foreground">Funil de Conversão</h3>
-        <div className="py-8 text-center text-sm text-muted">Carregando...</div>
+        <div className="space-y-2 animate-pulse" aria-hidden="true">
+          {[...Array(5)].map((_, i) => <div key={i} className="h-11 rounded-xl bg-surface" />)}
+        </div>
       </div>
     )
   }
 
   if ((error && stages.length === 0) || stages.length === 0) {
     return (
-      <div className="bg-card p-5 rounded-2xl border border-border shadow-sm">
+      <div className="bg-card p-5 rounded-2xl border border-border shadow-sm h-full flex flex-col">
         <h3 className="font-bold mb-4 text-sm text-foreground">Funil de Conversão</h3>
-        <div className="py-8 text-center text-sm text-muted">
+        <div className="flex-1 flex items-center justify-center py-8 text-center text-sm text-muted" role={error ? 'alert' : undefined}>
           {error || 'Nenhum dado de funil disponível'}
         </div>
         {error && (
           <button
             onClick={() => { setError(null); setLoading(true); setReloadKey(k => k + 1) }}
-            className="mx-auto block text-xs font-bold text-primary hover:underline"
+            className="mx-auto flex min-h-9 items-center px-3 text-xs font-bold text-orange-700 dark:text-orange-300 hover:underline"
           >
             Tentar novamente
           </button>
@@ -109,7 +111,7 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
   return (
     <div className="bg-card p-5 rounded-2xl border border-border shadow-sm h-full flex flex-col">
       <div className="flex items-center justify-between mb-4">
-        <h4 className="text-sm font-bold text-foreground">Funil de Conversão</h4>
+        <h3 className="text-sm font-bold text-foreground">Funil de Conversão</h3>
         <span className="text-[10px] font-semibold text-muted bg-surface px-2 py-0.5 rounded-full border border-border/50">
           Visão Geral
         </span>
@@ -132,9 +134,9 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
 
           return (
             <div key={stage.name} className="relative">
-              <div className="w-full bg-surface/40 rounded-xl h-11 overflow-hidden relative flex items-center px-3 justify-between border border-border/40 group hover:border-border transition-all">
+              <div title={stage.description || undefined} className="w-full bg-surface/40 rounded-xl min-h-11 py-1.5 overflow-hidden relative flex items-center gap-2 px-3 justify-between border border-border/40 group hover:border-border transition-colors">
                 <div
-                  className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 rounded-lg transition-all duration-500 ease-out"
+                  className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 rounded-lg transition-[width] duration-500 ease-out"
                   style={{
                     width: `${width}%`,
                     backgroundColor: hasData ? `${stage.color}20` : 'rgba(148, 163, 184, 0.08)',
@@ -143,9 +145,9 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
                   }}
                 />
 
-                <div className="flex items-center gap-2 relative z-10 text-foreground">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 relative z-10 text-foreground">
                   <div
-                    className="p-1 rounded-md flex items-center justify-center transition-transform group-hover:scale-110"
+                    className="p-1 rounded-md flex shrink-0 items-center justify-center transition-transform motion-safe:group-hover:scale-110"
                     style={{
                       backgroundColor: `${stage.color}18`,
                       color: stage.color,
@@ -153,21 +155,21 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
                   >
                     {stage.icon}
                   </div>
-                  <span className="text-[11px] font-bold text-foreground">{stage.name}</span>
+                  <span className="truncate text-[11px] font-bold text-foreground">{stage.name}</span>
                   {stage.source && (
-                    <span className="text-[9px] font-semibold text-muted bg-surface px-1.5 py-0.5 rounded-full border border-border/50">
+                    <span className="shrink-0 text-[10px] font-semibold text-muted bg-surface px-1.5 py-0.5 rounded-full border border-border/50">
                       {SOURCE_LABELS[stage.source] || stage.source}
                     </span>
                   )}
                 {i === stages.length - 1 && stage.value === 0 && stages.some(s => s.value > 0) && (
-                  <span className="text-[9px] text-muted ml-1">— aguardando confirmações</span>
+                  <span className="text-[10px] text-muted ml-1">— aguardando confirmações</span>
                 )}
                 </div>
 
-                <span className="text-xs font-black relative z-10 text-foreground font-mono">
+                <span className="shrink-0 text-xs font-black relative z-10 text-foreground tabular-nums">
                   {stage.value.toLocaleString('pt-BR')}
                   {hasData && i > 0 && (
-                    <span className="text-[9px] font-semibold text-muted ml-1">
+                    <span className="text-[10px] font-semibold text-muted ml-1">
                       ({pctOfTop.toFixed(1).replace('.', ',')}%)
                     </span>
                   )}
@@ -177,7 +179,7 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
               {i < stages.length - 1 && (
                 <div className="flex justify-center -my-1 relative z-20">
                   <div
-                    className="bg-card border border-border rounded-full px-2 py-0.5 text-[9px] font-bold text-muted shadow-xs"
+                    className="bg-card border border-border rounded-full px-2 py-0.5 text-[10px] font-bold text-muted shadow-xs tabular-nums"
                     title={convRate !== null && convRate > 100 ? 'Acima de 100%: etapas de fontes distintas' : undefined}
                   >
                     {convRate === null ? '—' : `${convRate.toFixed(1).replace('.', ',')}%`}
@@ -189,7 +191,7 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
         })}
       </div>
       {hasOver100 && (
-        <p className="text-[9px] text-muted mt-2">
+        <p className="text-[11px] leading-snug text-muted mt-2">
           Conversões acima de 100% ocorrem porque as etapas vêm de fontes distintas (Meta, tracking próprio e pedidos).
         </p>
       )}

@@ -13,8 +13,8 @@
   --color-border: rgba(0, 0, 0, 0.08);
   --color-surface: #f8f9fa;
   --color-surface-elevated: #f1f3f5;
-  --color-muted: rgba(0, 0, 0, 0.5);
-  --color-subtle: rgba(0, 0, 0, 0.35);
+  --color-muted: rgba(0, 0, 0, 0.62);
+  --color-subtle: rgba(0, 0, 0, 0.55);
   --font-sans: var(--font-inter);
   --font-display: var(--font-playfair);
 }
@@ -31,8 +31,23 @@
   --color-border: rgba(255, 255, 255, 0.08);
   --color-surface: #25282e;
   --color-surface-elevated: #2d3138;
-  --color-muted: rgba(255, 255, 255, 0.55);
-  --color-subtle: rgba(255, 255, 255, 0.35);
+  --color-muted: rgba(255, 255, 255, 0.68);
+  --color-subtle: rgba(255, 255, 255, 0.55);
+}
+
+::selection {
+  background-color: rgba(249, 115, 22, 0.25);
+}
+
+/* Foco visível consistente em todo controle interativo */
+:where(a, button, input, select, textarea, summary, [role="button"]):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Números alinhados em tabelas de métricas */
+table {
+  font-variant-numeric: tabular-nums;
 }
 
 body {
@@ -287,8 +302,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   --color-border: rgba(0, 0, 0, 0.08) !important;
   --color-surface: #f8f9fa !important;
   --color-surface-elevated: #f1f3f5 !important;
-  --color-muted: rgba(0, 0, 0, 0.5) !important;
-  --color-subtle: rgba(0, 0, 0, 0.35) !important;
+  --color-muted: rgba(0, 0, 0, 0.62) !important;
+  --color-subtle: rgba(0, 0, 0, 0.55) !important;
   --color-secondary: #f1f5f9 !important;
   --color-secondary-foreground: #1a1a1a !important;
   color-scheme: light !important;

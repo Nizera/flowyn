@@ -5,7 +5,7 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { BadgeCard } from '@/components/BadgeCard'
 import { DashboardFilters } from './DashboardFilters'
-import { CheckCircle, Undo, Clock, AlertCircle, RefreshCw, XCircle, Ban, AlertTriangle, HelpCircle } from 'lucide-react'
+import { CheckCircle, Undo, Clock, AlertCircle, RefreshCw, XCircle, Ban, AlertTriangle, HelpCircle, TrendingUp } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { currency } from '@/lib/format'
 import { KpiSparkline } from './KpiSparkline'
@@ -270,7 +270,7 @@ export default function DashboardPage() {
   // filtro, mantém a tela (e o seletor aberto) e só atualiza os números.
   if (loading && !data) {
     return (
-      <div className="space-y-6 animate-pulse">
+      <div className="space-y-6 animate-pulse tabular-nums" aria-busy="true" aria-label="Carregando dashboard">
         <div className="flex items-center justify-end"><div className="h-10 w-32 rounded-xl bg-surface" /></div>
         <div className="flex gap-2">{[...Array(7)].map((_, i) => <div key={i} className="h-9 w-20 rounded-lg bg-surface" />)}</div>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -291,13 +291,13 @@ export default function DashboardPage() {
 
   if (error && !data) {
     return (
-      <div className="flex items-center justify-center min-h-[60vh]">
+      <div className="flex items-center justify-center min-h-[60vh]" role="alert">
         <div className="flex flex-col items-center gap-4 text-center">
           <AlertCircle className="w-12 h-12 text-rose-500" />
           <p className="text-sm text-foreground font-medium">{error}</p>
           <button
             onClick={() => window.location.reload()}
-            className="rounded-lg bg-orange-500 px-4 py-2 text-sm font-bold text-white hover:bg-orange-600"
+            className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-orange-700"
           >
             Tentar novamente
           </button>
@@ -307,7 +307,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 tabular-nums">
       {/* Sync button + freshness of cached Meta data */}
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span className="text-[11px] font-semibold text-muted">
@@ -318,21 +318,21 @@ export default function DashboardPage() {
         <button
           onClick={handleSyncAllActive}
           disabled={syncingAll}
-          className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-bold text-foreground shadow-sm transition hover:bg-surface disabled:opacity-50"
+          className="flex min-h-10 items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-bold text-foreground shadow-sm transition-colors hover:bg-surface disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
           {syncingAll ? 'Sincronizando...' : 'Sincronizar'}
         </button>
       </div>
       {syncMessage && (
-        <div className="rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-foreground">
+        <div role="status" className="rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-foreground">
           {syncMessage}
         </div>
       )}
       {error && data && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
           <span>{error} Exibindo os dados anteriores.</span>
-          <button onClick={() => fetchData()} className="font-bold hover:underline">
+          <button onClick={() => fetchData()} className="min-h-9 px-2 font-bold hover:underline">
             Tentar novamente
           </button>
         </div>
@@ -373,8 +373,8 @@ export default function DashboardPage() {
                 {currency(s.tracked_revenue)}
               </h2>
               {(s.tracked_orders > 0 || s.whatsapp_orders > 0) && (
-                <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-2 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-0.5 rounded-full w-fit">
-                  <span>↗</span>
+                <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 mt-2 flex items-start gap-1.5 bg-emerald-500/10 px-2.5 py-1 rounded-xl w-fit leading-snug">
+                  <TrendingUp className="h-3.5 w-3.5 shrink-0 mt-px" aria-hidden="true" />
                   <span>
                     {s.attributed_orders} vendas via campanhas Meta Ads
                     {s.whatsapp_orders > 0 && ` · ${s.whatsapp_orders} via WhatsApp (${currency(s.whatsapp_revenue)})`}
@@ -457,13 +457,13 @@ export default function DashboardPage() {
 
         {/* Payment Status Donut */}
         <section className="bg-card rounded-2xl p-5 border border-border shadow-sm flex flex-col">
-          <h4 className="text-sm font-bold text-foreground mb-4">Receita por Status</h4>
+          <h3 className="text-sm font-bold text-foreground mb-4">Receita por Status</h3>
           {(() => {
             const statusColors: Record<string, string> = {
               paid: '#10b981',
               pending: '#f59e0b',
-              refunded: '#94a3b8',
-              chargeback: '#f43f5e',
+              refunded: '#fb7185',
+              chargeback: '#be123c',
               cancelled: '#64748b',
               refused: '#e11d48',
               failed: '#7c3aed',
@@ -523,7 +523,7 @@ export default function DashboardPage() {
                         strokeWidth="14"
                         strokeDasharray={arc.strokeDasharray}
                         strokeDashoffset={arc.strokeDashoffset}
-                        className="transition-all duration-300"
+                        className="transition-[stroke-dasharray,stroke-dashoffset] duration-300"
                         style={{ cursor: 'pointer' }}
                         onMouseEnter={(e) => setTooltip({ x: e.clientX + 12, y: e.clientY - 10, label: arc.label, value: currency(arc.value) })}
                         onMouseMove={(e) => setTooltip(prev => prev ? { ...prev, x: e.clientX + 12, y: e.clientY - 10 } : null)}
@@ -532,7 +532,7 @@ export default function DashboardPage() {
                     ))}
                   </svg>
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
-                    <span className="text-[9px] font-bold text-muted uppercase tracking-wider">Total</span>
+                    <span className="text-[10px] font-bold text-muted uppercase tracking-wider">Total</span>
                     <span className="text-base font-black text-foreground">{totalCount.toLocaleString('pt-BR')}</span>
                   </div>
                   {tooltip && (
@@ -555,7 +555,7 @@ export default function DashboardPage() {
                         </div>
                         <div className="text-right">
                           <span className="text-[11px] font-black text-foreground font-mono">{seg.count.toLocaleString('pt-BR')}</span>
-                          <span className="text-[9px] text-muted ml-1">({pct}%)</span>
+                          <span className="text-[10px] text-muted ml-1">({pct}%)</span>
                         </div>
                       </div>
                     )
@@ -574,13 +574,13 @@ export default function DashboardPage() {
         {/* Recent Sales Table (Compact) */}
         <section className="bg-card rounded-2xl p-5 border border-border shadow-sm flex flex-col">
           <div className="flex items-center justify-between mb-4">
-            <h4 className="text-sm font-bold text-foreground">Vendas Recentes</h4>
-            <Link href="/dashboard/sales" className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full border border-primary/20 hover:bg-primary/20 transition-colors">
+            <h3 className="text-sm font-bold text-foreground">Vendas Recentes</h3>
+            <Link href="/dashboard/sales" className="inline-flex min-h-8 items-center text-[11px] font-bold text-orange-700 dark:text-orange-300 bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/30 hover:bg-primary/20 transition-colors">
               Ver todas
             </Link>
           </div>
           <div className="overflow-x-auto flex-1">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[340px] text-left border-collapse">
               <caption className="sr-only">Lista de vendas recentes</caption>
               <thead>
                 <tr className="border-b border-border text-muted">
@@ -595,7 +595,7 @@ export default function DashboardPage() {
                   data.recent_sales.slice(0, 5).map((sale, i) => (
                     <tr key={sale.id || `${sale.customer_name}-${sale.amount}-${i}`} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
                       <td className="py-2 px-2 text-[11px] font-mono text-muted">#{sale.id?.slice(0, 8) || `00${i + 1}`}</td>
-                      <td className="py-2 px-2 text-[11px] font-semibold text-foreground truncate max-w-[80px]">{sale.customer_name || 'Cliente'}</td>
+                      <td className="py-2 px-2 text-[11px] font-semibold text-foreground truncate max-w-[80px]" title={sale.customer_name || undefined}>{sale.customer_name || 'Cliente'}</td>
                       <td className="py-2 px-2 text-[11px] font-black text-foreground text-right">{currency(sale.amount)}</td>
                       <td className="py-2 px-2">
                         <StatusBadge status={sale.status} />
@@ -606,7 +606,7 @@ export default function DashboardPage() {
                   <tr>
                     <td colSpan={4} className="py-8 text-center">
                       <p className="text-[11px] text-muted mb-1">Nenhuma venda recente</p>
-                      <p className="text-[9px] text-subtle">Vendas aparecerão aqui após o primeiro pagamento</p>
+                      <p className="text-[11px] text-muted">Vendas aparecerão aqui após o primeiro pagamento</p>
                     </td>
                   </tr>
                 )}
@@ -618,29 +618,30 @@ export default function DashboardPage() {
 
       {/* Campaign Breakdown Table */}
       <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
-        <h4 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h4>
+        <h3 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h3>
         {data?.campaigns && data.campaigns.length > 0 ? (
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table className="w-full min-w-[820px] text-left border-collapse">
+              <caption className="sr-only">Desempenho por campanha no período selecionado</caption>
               <thead>
                 <tr className="border-b border-border text-muted">
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider">Campanha</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Investimento</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques (todos)</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Impressões</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CTR (todos)</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC (todos)</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPM</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Pedidos</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Receita</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPA</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">ROAS</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider">Campanha</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Investimento</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Impressões</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CTR (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPM</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Pedidos</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Receita</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPA</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">ROAS</th>
                 </tr>
               </thead>
               <tbody>
                 {data.campaigns.map((c) => (
                   <tr key={c.campaign_id} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
-                    <td className="py-2.5 px-3 text-[11px] font-semibold text-foreground truncate max-w-[200px]">{c.campaign_name || c.campaign_id}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-semibold text-foreground truncate max-w-[200px]" title={c.campaign_name || c.campaign_id}>{c.campaign_name || c.campaign_id}</td>
                     <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.spend)}</td>
                     <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.clicks.toLocaleString('pt-BR')}</td>
                     <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.impressions.toLocaleString('pt-BR')}</td>
@@ -709,11 +710,11 @@ interface KpiCardProps {
 
 function KpiCard({ label, subtitle, value, isPositive, sparklineData, sparklineColor }: KpiCardProps) {
   return (
-    <div className="bg-card rounded-2xl p-4 border border-border shadow-sm flex flex-col justify-between relative overflow-hidden transition-all hover:border-border/80 group">
+    <div className="bg-card rounded-2xl p-4 border border-border shadow-sm flex flex-col justify-between relative overflow-hidden transition-shadow hover:shadow-md group min-h-[104px]">
       <div className="mb-2">
         <span className="text-[10px] sm:text-xs font-bold text-muted uppercase tracking-wider block">{label}</span>
-        {subtitle && <span className="text-[9px] text-subtle block mt-0.5">{subtitle}</span>}
-        <h3 className={`text-lg sm:text-xl font-black tracking-tight truncate mt-1 ${isPositive === false ? 'text-rose-600' : 'text-foreground'}`}>{value}</h3>
+        {subtitle && <span className="text-[11px] leading-snug text-muted block mt-0.5">{subtitle}</span>}
+        <h3 title={String(value)} className={`text-lg sm:text-xl font-black tracking-tight truncate mt-1 ${isPositive === false ? 'text-rose-700 dark:text-rose-400' : isPositive === true ? 'text-emerald-700 dark:text-emerald-400' : 'text-foreground'}`}>{value}</h3>
       </div>
 
       {/* Sparkline só com série real (≥2 pontos); sem dados, nada é desenhado */}
