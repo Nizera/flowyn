@@ -18,6 +18,15 @@ const DEFAULT_PLAN_ID = 'afe9b4b0-6f23-4266-b1b1-6e3b22aeee6a' // Ceia de Casa c
 const PAID_STATUSES = new Set(['CONFIRMED', 'RECEIVED', 'RECEIVED_IN_CASH'])
 const FAILED_STATUSES = new Set(['REFUNDED', 'REFUND_REQUESTED', 'CHARGEBACK_REQUESTED', 'CHARGEBACK_DISPUTE', 'EXPIRED', 'OVERDUE', 'FAILED'])
 
+type BumpRow = {
+  id: string
+  title: string
+  description: string | null
+  price: number
+  original_price: number | null
+  plan_ids: string[] | null
+}
+
 type PlanRow = {
   id: string
   name: string
@@ -93,6 +102,21 @@ async function loadPlanAndAccount(supabase: ReturnType<typeof createAdminClient>
   return { plan, asaasApiKey, split }
 }
 
+// Same bump availability rule as the normal checkout: bumps of the product
+// whose plan_ids is empty or includes the plan.
+async function loadAvailableBumps(supabase: ReturnType<typeof createAdminClient>, productId: string, planId: string): Promise<BumpRow[]> {
+  const { data } = await supabase
+    .from('product_order_bumps')
+    .select('id, title, description, price, original_price, plan_ids')
+    .eq('product_id', productId)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true })
+  return ((data ?? []) as BumpRow[]).filter(bump => {
+    if (!bump.plan_ids || !Array.isArray(bump.plan_ids) || bump.plan_ids.length === 0) return true
+    return bump.plan_ids.includes(planId)
+  })
+}
+
 export async function POST(req: NextRequest) {
   if (!process.env.WA_AGENT_SECRET) return json({ error: 'Agente nao configurado.' }, 503)
   if (!isAuthorized(req)) return json({ error: 'Nao autorizado.' }, 401)
@@ -111,6 +135,13 @@ export async function POST(req: NextRequest) {
   const customerDocument = onlyDigits(String(body.customer_document || ''))
   const customerPhone = normalizePhone(String(body.customer_phone || ''))
   const idempotencyKey = String(body.idempotency_key || '').trim()
+  const selectedOrderBumpIds: string[] = Array.isArray(body.selected_order_bump_ids)
+    ? [...new Set(body.selected_order_bump_ids.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64))]
+    : []
+  if (body.selected_order_bump_ids !== undefined && !Array.isArray(body.selected_order_bump_ids)) {
+    return json({ error: 'Order bumps invalidos.' }, 400)
+  }
+  if (selectedOrderBumpIds.length > 10) return json({ error: 'Order bumps invalidos.' }, 400)
 
   if (!customerName || customerName.length < 2 || customerName.length > 120) {
     return json({ error: 'Informe o nome do cliente.' }, 400)
@@ -128,13 +159,13 @@ export async function POST(req: NextRequest) {
     const loaded = await loadPlanAndAccount(supabase)
     if (!loaded) return json({ error: 'Checkout indisponivel.' }, 409)
     const { plan, asaasApiKey, split } = loaded
-    const amount = Number(Number(plan.price).toFixed(2))
-    if (!Number.isFinite(amount) || amount < 5) return json({ error: 'Valor invalido.' }, 400)
+    const baseAmount = Number(Number(plan.price).toFixed(2))
+    if (!Number.isFinite(baseAmount) || baseAmount < 5) return json({ error: 'Valor invalido.' }, 400)
 
     // Idempotency: same key returns the same charge instead of a new one.
     const { data: existing } = await supabase
       .from('orders')
-      .select('id, status, asaas_payment_id, asaas_status, amount')
+      .select('id, status, asaas_payment_id, asaas_status, amount, includes_order_bump, order_bump_amount, tracking_params')
       .eq('plan_id', plan.id)
       .eq('tracking_params->>wa_agent_idempotency_key', idempotencyKey)
       .order('created_at', { ascending: false })
@@ -142,6 +173,16 @@ export async function POST(req: NextRequest) {
       .maybeSingle()
 
     if (existing) {
+      const existingBumpIds: string[] = Array.isArray(existing.tracking_params?.order_bump_ids)
+        ? existing.tracking_params.order_bump_ids.filter((id: unknown): id is string => typeof id === 'string')
+        : []
+      const sameBumps = existingBumpIds.length === selectedOrderBumpIds.length
+        && existingBumpIds.every(id => selectedOrderBumpIds.includes(id))
+      if (!sameBumps) {
+        // Same idempotency key with a different bump selection: never create
+        // a second charge; the caller must use a new key for a new selection.
+        return json({ error: 'Chave de idempotencia ja usada com outra selecao de order bumps. Use uma nova chave.', order_id: existing.id, status: existing.asaas_status || existing.status, amount: existing.amount, order_bump_ids: existingBumpIds }, 409)
+      }
       if (existing.status === 'paid' || PAID_STATUSES.has(existing.asaas_status || '')) {
         return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, idempotent: true })
       }
@@ -161,6 +202,25 @@ export async function POST(req: NextRequest) {
       }
       return json({ error: 'Cobrança anterior encerrada. Use uma nova chave.', order_id: existing.id, status: existing.asaas_status || existing.status }, 409)
     }
+
+    // Validate selected bumps server-side exactly like the checkout: only
+    // bumps of this product available for this plan, price from the database.
+    let orderBumpAmount = 0
+    const effectiveBumps: BumpRow[] = []
+    if (selectedOrderBumpIds.length > 0) {
+      const availableBumps = await loadAvailableBumps(supabase, plan.product.id, plan.id)
+      for (const bumpId of selectedOrderBumpIds) {
+        const bump = availableBumps.find(b => b.id === bumpId)
+        if (!bump || !Number.isFinite(Number(bump.price)) || Number(bump.price) <= 0) {
+          return json({ error: 'Order bump invalido para este produto.' }, 400)
+        }
+        orderBumpAmount += Number(bump.price)
+        effectiveBumps.push(bump)
+      }
+      orderBumpAmount = Number(orderBumpAmount.toFixed(2))
+    }
+    const amount = Number((baseAmount + orderBumpAmount).toFixed(2))
+    if (!Number.isFinite(amount) || amount < 5) return json({ error: 'Valor invalido.' }, 400)
 
     const { data: withinRateLimit, error: rateLimitError } = await supabase.rpc('consume_rate_limit', {
       requested_bucket: 'wa_agent_pix',
@@ -199,11 +259,12 @@ export async function POST(req: NextRequest) {
           wa_agent: 'ceia-whatsapp',
           wa_agent_idempotency_key: idempotencyKey,
           source: 'whatsapp_agent',
+          ...(effectiveBumps.length > 0 ? { order_bump_ids: effectiveBumps.map(b => b.id) } : {}),
         },
         client_ip: null,
         user_agent: 'wa-agent',
-        includes_order_bump: false,
-        order_bump_amount: 0,
+        includes_order_bump: orderBumpAmount > 0,
+        order_bump_amount: orderBumpAmount,
         billing_type: 'one_time',
       })
       .select('id')
@@ -262,6 +323,9 @@ export async function POST(req: NextRequest) {
       status: payment.status,
       paid: false,
       amount,
+      base_amount: baseAmount,
+      order_bump_amount: orderBumpAmount,
+      order_bumps: effectiveBumps.map(b => ({ id: b.id, title: b.title, price: Number(b.price) })),
       pix_copy_paste: pixCopyPaste,
       pix_qr_code: pixQrCode,
       expires_at: expiresAt,
@@ -281,15 +345,35 @@ export async function GET(req: NextRequest) {
   if (!process.env.WA_AGENT_SECRET) return json({ error: 'Agente nao configurado.' }, 503)
   if (!isAuthorized(req)) return json({ error: 'Nao autorizado.' }, 401)
 
+  const supabase = createAdminClient()
+
+  if (req.nextUrl.searchParams.get('bumps') === '1') {
+    const loaded = await loadPlanAndAccount(supabase)
+    if (!loaded) return json({ error: 'Checkout indisponivel.' }, 409)
+    const { plan } = loaded
+    const bumps = await loadAvailableBumps(supabase, plan.product.id, plan.id)
+    return json({
+      product_name: plan.product.name,
+      plan_name: plan.name,
+      base_amount: Number(Number(plan.price).toFixed(2)),
+      order_bumps: bumps.map(b => ({
+        id: b.id,
+        title: b.title,
+        description: b.description || '',
+        price: Number(b.price),
+        original_price: b.original_price ? Number(b.original_price) : null,
+      })),
+    })
+  }
+
   const orderId = req.nextUrl.searchParams.get('order_id') || ''
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) {
     return json({ error: 'Pedido invalido.' }, 400)
   }
 
-  const supabase = createAdminClient()
   const { data: order } = await supabase
     .from('orders')
-    .select('id, status, asaas_status, asaas_payment_id, amount, created_at, updated_at')
+    .select('id, status, asaas_status, asaas_payment_id, amount, includes_order_bump, order_bump_amount, created_at, updated_at')
     .eq('id', orderId)
     .eq('tracking_params->>wa_agent', 'ceia-whatsapp')
     .maybeSingle()
@@ -305,6 +389,8 @@ export async function GET(req: NextRequest) {
     asaas_status: order.asaas_status,
     paid,
     amount: order.amount,
+    includes_order_bump: Boolean(order.includes_order_bump),
+    order_bump_amount: Number(order.order_bump_amount || 0),
     created_at: order.created_at,
     updated_at: order.updated_at,
   })
