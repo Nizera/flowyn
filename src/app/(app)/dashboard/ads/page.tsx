@@ -226,7 +226,7 @@ export default function AdsAccountsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background tabular-nums">
       {showConnectModal && <ConnectModal onClose={() => setShowConnectModal(false)} />}
 
       <div className="border-b border-border bg-card">
@@ -319,16 +319,16 @@ export default function AdsAccountsPage() {
           <>
             <div className="hidden md:block">
               <div className="overflow-x-auto rounded-xl border border-border">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[760px] text-sm">
                   <thead className="border-b border-border bg-card">
                     <tr className="text-left text-xs uppercase text-muted">
-                      <th className="px-4 py-3">Conta</th>
-                      <th className="px-4 py-3">ID</th>
-                      <th className="px-4 py-3 text-center">Sincronizacao</th>
-                      <th className="px-4 py-3 text-center">Status</th>
-                      <th className="px-4 py-3">Dados desde</th>
-                      <th className="px-4 py-3">Ultimo sync</th>
-                      <th className="px-4 py-3 text-right">Acoes</th>
+                      <th scope="col" className="px-4 py-3">Conta</th>
+                      <th scope="col" className="px-4 py-3">ID</th>
+                      <th scope="col" className="px-4 py-3 text-center">Sincronizacao</th>
+                      <th scope="col" className="px-4 py-3 text-center">Status</th>
+                      <th scope="col" className="px-4 py-3">Dados desde</th>
+                      <th scope="col" className="px-4 py-3">Ultimo sync</th>
+                      <th scope="col" className="px-4 py-3 text-right">Acoes</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -771,7 +771,7 @@ function CampaignCardMobile({
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <StatusBadge status={c.effective_status || c.status} />
                         {c.objective && (
-                          <span className="rounded bg-surface px-1 py-0.5 text-[9px] text-muted">{c.objective}</span>
+                          <span className="rounded bg-surface px-1 py-0.5 text-[10px] text-muted">{c.objective}</span>
                         )}
                       </div>
                       {(c.stats.spend > 0 || c.stats.clicks > 0 || c.stats.conversions > 0) && (

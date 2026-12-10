@@ -30,7 +30,7 @@ function formatDate(dateStr: string) {
 function CustomTooltip({ active, payload, label }: { active?: boolean; payload?: TooltipEntry[]; label?: string | number }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="rounded-xl border border-border bg-card p-4 shadow-lg backdrop-blur-md">
+    <div className="rounded-xl border border-border bg-card p-4 shadow-lg tabular-nums">
       <p className="mb-2 text-xs font-semibold text-muted">{formatDate(label as string)}</p>
       {payload.map((entry: TooltipEntry) => (
         <div key={entry.dataKey as string} className="flex items-center gap-2 text-sm">
@@ -48,7 +48,7 @@ function CustomTooltip({ active, payload, label }: { active?: boolean; payload?:
             return (
               <div className="flex items-center justify-between gap-4">
                 <span className="text-muted font-semibold">Receita − gasto:</span>
-                <span className={diff >= 0 ? 'text-emerald-600' : 'text-red-600'}>
+                <span className={diff >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
                   {currency(diff)}
                 </span>
               </div>
@@ -75,7 +75,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
     <div className="flex flex-col h-full justify-between">
       <div className="flex flex-wrap items-center justify-between mb-4 gap-4">
         <div>
-          <h4 className={`${compact ? 'text-sm' : 'text-base'} font-bold text-foreground`}>Receita vs Investimento</h4>
+          <h3 className={`${compact ? 'text-sm' : 'text-base'} font-bold text-foreground`}>Receita vs Investimento</h3>
           {!compact && <p className="text-[11px] text-muted mt-0.5">Visão comparativa de fluxo de caixa e investimento em tráfego.</p>}
         </div>
       </div>
@@ -84,7 +84,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
         <div className="grid grid-cols-3 gap-2 sm:gap-6 mb-6 p-3 bg-surface/40 rounded-xl border border-border/40">
           <div>
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Receita Total</p>
-            <p className="text-sm sm:text-lg font-black text-primary mt-0.5">{currency(totalRevenue)}</p>
+            <p className="text-sm sm:text-lg font-black text-orange-700 dark:text-orange-400 mt-0.5 tabular-nums">{currency(totalRevenue)}</p>
           </div>
           <div>
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Investimento Ads</p>
@@ -92,7 +92,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
           </div>
           <div>
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider">ROAS Médio</p>
-            <p className="text-sm sm:text-lg font-black text-emerald-600 mt-0.5">{roas === null ? '—' : `${roas.toFixed(2)}x`}</p>
+            <p className="text-sm sm:text-lg font-black text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums">{roas === null ? '—' : `${roas.toFixed(2)}x`}</p>
           </div>
         </div>
       )}
@@ -112,7 +112,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
 
       <div className={`${compact ? 'h-44' : 'h-64 sm:h-72'} w-full`}>
         {filteredData.length === 0 ? (
-          <div className="flex h-full items-center justify-center text-sm text-muted">
+          <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-border px-4 text-center text-sm text-muted">
             Nenhum dado disponível para este período
           </div>
         ) : (
@@ -131,14 +131,14 @@ export function RevenueSpendChart({ data, compact }: Props) {
               <XAxis
                 dataKey="date"
                 tickFormatter={formatDate}
-                tick={{ fontSize: 10, fill: '#64748b', fontWeight: 600 }}
+                tick={{ fontSize: 11, fill: 'var(--color-muted)', fontWeight: 600 }}
                 axisLine={false}
                 tickLine={false}
                 dy={6}
               />
               <YAxis
                 tickFormatter={v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', notation: 'compact', maximumFractionDigits: 1 }).format(v)}
-                tick={{ fontSize: 10, fill: '#64748b', fontWeight: 600 }}
+                tick={{ fontSize: 11, fill: 'var(--color-muted)', fontWeight: 600 }}
                 axisLine={false}
                 tickLine={false}
                 dx={-6}
