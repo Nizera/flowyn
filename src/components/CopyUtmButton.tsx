@@ -7,7 +7,7 @@ export function CopyUtmButton({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
-  const utm = `utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&product_id=${productId}`
+  const utm = `utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.name}}&utm_content={{ad.name}}&utm_term={{adset.name}}&campaign_id={{campaign.id}}&adset_id={{adset.id}}&ad_id={{ad.id}}&product_id=${productId}`
 
   function handleCopy() {
     navigator.clipboard.writeText(utm).then(() => {

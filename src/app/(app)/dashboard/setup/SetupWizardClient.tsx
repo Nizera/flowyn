@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
-import { CheckCircle, Circle, ArrowRight, ArrowLeft, ExternalLink, Copy, Check, AlertTriangle, Loader2 } from 'lucide-react'
+import { createPixel } from '../pixels/actions'
+import { CheckCircle, Circle, ArrowRight, ArrowLeft, ExternalLink , AlertTriangle, Loader2 } from 'lucide-react'
 
 interface Step {
   id: string
@@ -51,10 +52,9 @@ export default function SetupWizardPage() {
   })
   const [pixelId, setPixelId] = useState(persisted?.pixelId || '')
   const [pixelName, setPixelName] = useState(persisted?.pixelName || '')
-  const [capiToken, setCapiToken] = useState(persisted?.capiToken || '')
+  const [capiToken, setCapiToken] = useState('') // nunca persistido em localStorage
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
   const [publicToken, setPublicToken] = useState<string | null>(persisted?.publicToken || null)
 
   // Check Meta connection status
@@ -93,10 +93,9 @@ export default function SetupWizardPage() {
       accounts: Array.from(selectedAccounts),
       pixelId,
       pixelName,
-      capiToken,
       publicToken,
     })
-  }, [currentStep, completedSteps, selectedAccounts, pixelId, pixelName, capiToken, publicToken])
+  }, [currentStep, completedSteps, selectedAccounts, pixelId, pixelName, publicToken])
 
   // Fetch pixel public_token when reaching step 4
   useEffect(() => {
@@ -108,7 +107,7 @@ export default function SetupWizardPage() {
         const meta = (data.pixels || []).find((p: any) => p.platform === 'meta' && p.public_token)
         if (meta?.public_token) {
           setPublicToken(meta.public_token)
-          persist({ step: String(currentStep), completed: Array.from(completedSteps).map(String), accounts: Array.from(selectedAccounts), pixelId, pixelName, capiToken, publicToken: meta.public_token })
+          persist({ step: String(currentStep), completed: Array.from(completedSteps).map(String), accounts: Array.from(selectedAccounts), pixelId, pixelName, publicToken: meta.public_token })
         }
       })
       .catch(() => {})
@@ -167,17 +166,33 @@ export default function SetupWizardPage() {
     }
   }
 
-  function handleSkipCapi() {
-    setCompletedSteps(prev => new Set([...prev, currentStep]))
-    goNext()
+  async function handleSavePixel(withToken: boolean) {
+    if (!pixelId.trim()) { setError('Informe o ID do pixel no passo anterior.'); return }
+    setSaving(true)
+    setError(null)
+    try {
+      const formData = new FormData()
+      formData.set('name', pixelName || 'Pixel Principal')
+      formData.set('platform', 'meta')
+      formData.set('pixel_id', pixelId.trim())
+      if (withToken && capiToken.trim()) formData.set('capi_access_token', capiToken.trim())
+      const result = await createPixel(formData)
+      if (result?.error) { setError(result.error); return }
+      if (result?.public_token) setPublicToken(result.public_token)
+      setCapiToken('')
+      setCompletedSteps(prev => new Set([...prev, currentStep]))
+      goNext()
+    } catch {
+      setError('Erro ao salvar o pixel. Tente novamente.')
+    } finally {
+      setSaving(false)
+    }
   }
 
-  function copySnippet() {
-    const snippet = `<script src="${window.location.origin}/t/YOUR_PUBLIC_TOKEN.js" async defer></script>`
-    navigator.clipboard.writeText(snippet)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  function handleSkipCapi() {
+    void handleSavePixel(false)
   }
+
 
   if (loading) {
     return (
@@ -467,13 +482,11 @@ export default function SetupWizardPage() {
                   Pular
                 </button>
                 <button
-                  onClick={() => {
-                    setCompletedSteps(prev => new Set([...prev, currentStep]))
-                    goNext()
-                  }}
-                  className="flex items-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-bold text-white transition hover:bg-primary/90"
+                  onClick={() => void handleSavePixel(true)}
+                  disabled={saving}
+                  className="flex items-center gap-2 rounded-xl bg-primary px-6 py-3 text-sm font-bold text-white transition hover:bg-primary/90 disabled:opacity-50"
                 >
-                  Continuar <ArrowRight className="h-4 w-4" />
+                  {saving ? 'Salvando...' : 'Salvar e continuar'} <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             </div>
@@ -486,58 +499,20 @@ export default function SetupWizardPage() {
             <div>
               <h2 className="text-xl font-bold text-foreground">Verificar rastreamento</h2>
               <p className="text-sm text-muted mt-1">
-                Adicione os snippets abaixo na {'<head>'} da sua landing page, na ordem correta.
+                Adicione o snippet abaixo na {'<head>'} da sua landing page.
               </p>
             </div>
 
             <div className="rounded-xl border border-border bg-card p-6 space-y-4">
-              <h3 className="font-semibold text-foreground">1. Meta Pixel</h3>
+              <h3 className="font-semibold text-foreground">Tracker Flowyn (snippet único)</h3>
               <p className="text-sm text-muted">
-                Dispara <strong>PageView</strong> e <strong>ViewContent</strong> no browser. Necessário para remarketing.
-              </p>
-              <div className="relative">
-                <pre className="rounded-lg bg-[#0a0a0f] p-4 text-xs text-green-400 overflow-x-auto">
-{`<!-- Meta Pixel — dispara PageView/ViewContent no browser -->
-<script>
-!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window,document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${pixelId || 'SEU_PIXEL_ID'}');
-fbq('track', 'PageView');
-</script>`}
-                </pre>
-                <button
-                  onClick={() => { navigator.clipboard.writeText(document.querySelector('pre')?.textContent || ''); setCopied(true); setTimeout(() => setCopied(false), 2000) }}
-                  className="absolute right-2 top-2 rounded-lg bg-white/10 p-2 text-muted hover:text-foreground transition"
-                >
-                  {copied ? <Check className="h-4 w-4 text-green-400" /> : <Copy className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-border bg-card p-6 space-y-4">
-              <h3 className="font-semibold text-foreground">2. Producer Script</h3>
-              <p className="text-sm text-muted">
-                Lê UTMs da URL e injeta nos links do checkout. <strong>Essencial para atribuição.</strong>
+                Cole só este snippet no {'<head>'} da landing. Ele já carrega o pixel Meta,
+                dispara PageView/ViewContent/InitiateCheckout (browser + CAPI) e injeta
+                UTMs e IDs nos links do checkout. <strong>Não adicione o pixel Meta
+                separadamente</strong> — isso duplicaria os eventos.
               </p>
               <pre className="rounded-lg bg-[#0a0a0f] p-4 text-xs text-green-400 overflow-x-auto">
-{`<!-- Producer Script — injeta UTMs nos CTAs -->
-<script src="${typeof window !== 'undefined' ? window.location.origin : 'https://www.flowyn.com.br'}/api/producer-script" defer></script>`}
-              </pre>
-            </div>
-
-            <div className="rounded-xl border border-border bg-card p-6 space-y-4">
-              <h3 className="font-semibold text-foreground">3. Tracker.js</h3>
-              <p className="text-sm text-muted">
-                Rastreia visitas e dispara eventos CAPI server-side. <strong>Já injetado automaticamente pelo checkout.</strong>
-              </p>
-              <pre className="rounded-lg bg-[#0a0a0f] p-4 text-xs text-green-400 overflow-x-auto">
-{`<!-- Tracker.js — rastreia visitas e dispara CAPI -->
+{`<!-- Tracker Flowyn — pixel + CAPI + UTMs -->
 <script src="${typeof window !== 'undefined' ? window.location.origin : 'https://www.flowyn.com.br'}/t/${publicToken || 'SEU_PUBLIC_TOKEN'}.js" async></script>`}
               </pre>
               {publicToken && (
@@ -547,23 +522,13 @@ fbq('track', 'PageView');
               )}
             </div>
 
-            <div className="rounded-xl border border-border bg-card p-6 space-y-3">
-              <h3 className="font-semibold text-foreground">Ordem no {'<head>'}</h3>
-              <p className="text-sm text-muted">Cole todos os snippets nesta ordem:</p>
-              <div className="rounded-lg bg-[#0a0a0f] p-4 font-mono text-[11px] text-slate-300 space-y-1">
-                <div><span className="text-slate-500">&lt;!-- 1. Meta Pixel --&gt;</span></div>
-                <div><span className="text-slate-500">&lt;!-- 2. Producer Script (defer) --&gt;</span></div>
-                <div><span className="text-slate-500">&lt;!-- 3. Tracker.js (async) --&gt;</span></div>
-              </div>
-            </div>
-
             <div className="rounded-xl border border-green-500/30 bg-green-500/10 p-6">
               <div className="flex items-start gap-3">
                 <CheckCircle className="mt-0.5 h-6 w-6 shrink-0 text-green-400" />
                 <div>
                   <p className="font-bold text-foreground">Configuração completa!</p>
                   <p className="text-sm text-muted mt-1">
-                    Após adicionar os snippets, suas vendas serão rastreadas automaticamente.
+                    Após adicionar o snippet, suas vendas serão rastreadas automaticamente.
                   </p>
                 </div>
               </div>

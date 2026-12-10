@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/utils/supabase/server'
 import { getAppUrl } from '@/lib/app-url'
 
 /**
@@ -12,22 +11,13 @@ import { getAppUrl } from '@/lib/app-url'
  * 3) Injeta UTMs + click IDs nos links /r/ (CTAs para o checkout Flowyn)
  * 4) Funciona independente de qualquer outro script (inline, resistente a ad blockers)
  *
- * Query params:
- *   ?user_id=UUID  — opcional, retorna script para produtor específico
- *   (se omitido, usa o user logado)
  */
 export async function GET(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
-  const { searchParams } = new URL(req.url)
-  const targetUserId = searchParams.get('user_id') || user.id
+  // Script genérico e público: nada nele é específico do produtor nem
+  // secreto. Exigir sessão quebrava o uso em landing pública (401).
+  void req
   const appUrl = getAppUrl()
-
-  const js = buildProducerScript(targetUserId, appUrl)
+  const js = buildProducerScript(appUrl)
 
   return new NextResponse(js, {
     status: 200,
@@ -40,8 +30,8 @@ export async function GET(req: NextRequest) {
   })
 }
 
-function buildProducerScript(userId: string, appUrl: string): string {
-  return `/* FlowynPay Producer UTM Script — user=${userId} */
+function buildProducerScript(appUrl: string): string {
+  return `/* FlowynPay Producer UTM Script */
 (function(){
   "use strict";
   if (window.__fl_producer_script) return;
@@ -49,7 +39,7 @@ function buildProducerScript(userId: string, appUrl: string): string {
 
   var APP = ${JSON.stringify(appUrl)};
   var UTM_KEYS = ["utm_source","utm_medium","utm_campaign","utm_content","utm_term","src","sck"];
-  var CLICK_KEYS = ["fbclid","ttclid","gclid"];
+  var CLICK_KEYS = ["fbclid","ttclid","gclid","campaign_id","adset_id","ad_id"];
   var ALL_KEYS = UTM_KEYS.concat(CLICK_KEYS);
 
   function getCookie(n){

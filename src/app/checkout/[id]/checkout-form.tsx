@@ -92,7 +92,7 @@ export function CheckoutForm({
     const result: Record<string, string> = {}
     const knownParams = [
       'utm_source', 'utm_campaign', 'utm_medium', 'utm_content', 'utm_term',
-      'src', 'sck', 'gclid', 'fbclid', 'ttclid',
+      'src', 'sck', 'gclid', 'fbclid', 'ttclid', 'campaign_id', 'adset_id', 'ad_id',
       // Identidade repassada pela landing externa na URL do checkout
       '_fbp', '_fbc', '_fl_uid',
       // fl_sid: session ID gerado pelo tracker.js na landing externa (v1 API)
@@ -115,7 +115,10 @@ export function CheckoutForm({
     } else {
       try {
         const stored = sessionStorage.getItem('flowyn_tracking')
-        if (stored) Object.assign(result, JSON.parse(stored))
+        if (stored) {
+          const parsed = JSON.parse(stored) as Record<string, string>
+          for (const key of knownParams) if (parsed[key]) result[key] = parsed[key]
+        }
       } catch {}
     }
 
@@ -155,6 +158,13 @@ export function CheckoutForm({
     // Só dispara depois que os trackingParams foram montados, senão o CAPI
     // sai sem UTMs/_fbp/_fbc/fl_sid (o efeito de tracking é assíncrono).
     if (!trackingReady || initiateCheckoutFired.current || previewMode) return
+    // Landing já disparou IC no clique (tracker injeta fl_ic=1): não duplicar.
+    try {
+      if (new URLSearchParams(window.location.search).get('fl_ic') === '1') {
+        initiateCheckoutFired.current = true
+        return
+      }
+    } catch {}
     initiateCheckoutFired.current = true
     const eventId = initiateCheckoutEventId.current
     if (window.fbq) {
@@ -185,15 +195,20 @@ export function CheckoutForm({
         session_id: trackingParams?.fl_sid || null,
         customer_email: customerEmail || undefined,
         customer_phone: customerPhone || undefined,
+        customer_name: customerName || undefined,
         external_id: externalId,
       }),
     }).catch(() => {})
-  }, [planId, productId, amount, previewMode, trackingReady, trackingParams, customerEmail, customerPhone])
+  }, [planId, productId, amount, previewMode, trackingReady, trackingParams, customerEmail, customerPhone, customerName])
 
-  // Dispara initiate_checkout quando o checkout carrega (popula funnel_events)
+  // InitiateCheckout na primeira interação com o formulário (não no load):
+  // sinal mais honesto e com chance de já ter PII digitada.
   useEffect(() => {
-    fireInitiateCheckout()
-  }, [fireInitiateCheckout])
+    if (!trackingReady) return
+    const onFocusIn = () => fireInitiateCheckout()
+    document.addEventListener('focusin', onFocusIn)
+    return () => document.removeEventListener('focusin', onFocusIn)
+  }, [trackingReady, fireInitiateCheckout])
 
   async function searchPostalCode() {
     if (digits(postalCode).length !== 8) {
@@ -338,6 +353,38 @@ export function CheckoutForm({
       if (!res.ok) {
         setError(data.error || 'Erro ao processar pagamento.')
         return
+      }
+
+      // AddPaymentInfo: Pix gerado ou cartão submetido (pedido criado).
+      // event_id determinístico por pedido = dedup browser x CAPI e anti-retry.
+      if (data.order_id && !previewMode) {
+        fireInitiateCheckout()
+        const apiEventId = `api_${data.order_id}`
+        if (window.fbq) {
+          const apiParams: Record<string, unknown> = { currency: 'BRL', value: totalAmount }
+          if (productId) {
+            apiParams.content_ids = [productId]
+            apiParams.content_type = 'product'
+          }
+          window.fbq('track', 'AddPaymentInfo', apiParams, { eventID: apiEventId })
+        }
+        fetch('/api/checkout/funnel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            plan_id: planId,
+            event_name: 'add_payment_info',
+            event_id: apiEventId,
+            tracking_params: trackingParams,
+            session_id: trackingParams?.fl_sid || null,
+            value: totalAmount,
+            customer_email: customerEmail || undefined,
+            customer_phone: customerPhone || undefined,
+            customer_name: customerName || undefined,
+            external_id: trackingParams?._fl_uid || undefined,
+          }),
+        }).catch(() => {})
       }
 
       if (paymentMethod === 'pix') {

@@ -77,7 +77,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
   var PIXEL_ID = ${JSON.stringify(pixelId)};
 
   var UTM_KEYS = ["utm_source","utm_medium","utm_campaign","utm_content","utm_term","src","sck"];
-  var CLICK_KEYS = ["fbclid","ttclid","gclid"];
+  var CLICK_KEYS = ["fbclid","ttclid","gclid","campaign_id","adset_id","ad_id"];
 
   function uuidv4(){
     try {
@@ -129,7 +129,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
     var trackedKeys = UTM_KEYS.concat(CLICK_KEYS);
     var have = false;
     var currentSearch = window.location.search || "";
-    if (currentSearch.indexOf("utm_") !== -1 || currentSearch.indexOf("clid") !== -1) {
+    if (currentSearch.indexOf("utm_") !== -1 || currentSearch.indexOf("clid") !== -1 || currentSearch.indexOf("_id=") !== -1) {
       var cur = readCurrentTracking();
       if (Object.keys(cur).length > 0) {
         setCookie("_fl_utm", JSON.stringify(cur), 30);
@@ -221,12 +221,13 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
 
   // === INJEÇÃO DO PIXEL META ===
   // IIFE oficial da Meta, parametrizada com PIXEL_ID e eventIDs.
+  // Beacons CAPI sempre (mesmo com pixel manual na página); a injeção do
+  // pixel só acontece se ainda não houver fbq, para não duplicar o browser.
+  var pvEid = 'pv_' + uuidv4();
+  sendTrackWithId('page_view', pvEid);
+  var vcEid = 'vc_' + uuidv4();
+  sendTrackWithId('view_content', vcEid);
   if (!window.fbq) {
-    // CAPI eventos imediatamente
-    var pvEid = 'pv_' + uuidv4();
-    sendTrackWithId('page_view', pvEid);
-    var vcEid = 'vc_' + uuidv4();
-    sendTrackWithId('view_content', vcEid);
 
     // Pixel injection — snippet oficial da Meta
     (function(f,b,e,v,n,t,s){
@@ -302,6 +303,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
           if (rFbc && !rUrl.searchParams.has("_fbc")) rUrl.searchParams.set("_fbc", rFbc);
           if (!rUrl.searchParams.has("fl_sid")) rUrl.searchParams.set("fl_sid", SID);
           if (UID && !rUrl.searchParams.has("_fl_uid")) rUrl.searchParams.set("_fl_uid", UID);
+          if (icFired && !rUrl.searchParams.has("fl_ic")) rUrl.searchParams.set("fl_ic", "1");
           a.setAttribute("href", rUrl.toString());
         } catch(_) {}
         return;
@@ -326,6 +328,7 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
       if (clickFbp && !url.searchParams.has("_fbp")) url.searchParams.set("_fbp", clickFbp);
       if (clickFbc && !url.searchParams.has("_fbc")) url.searchParams.set("_fbc", clickFbc);
       if (UID && !url.searchParams.has("_fl_uid")) url.searchParams.set("_fl_uid", UID);
+      if (icFired && !url.searchParams.has("fl_ic")) url.searchParams.set("fl_ic", "1");
 
       a.setAttribute("href", url.toString());
     } catch(_) { /* swallow */ }

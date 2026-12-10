@@ -1,7 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { getClientIp } from '@/lib/client-ip'
 import { sendCapiEvent } from '@/lib/meta-capi'
+import { sanitizeTrackingParams } from '@/lib/tracking-params'
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,13 +11,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Request too large' }, { status: 413 })
     }
     const body = JSON.parse(rawBody)
-    const { plan_id, event_name, tracking_params, session_id, event_id, pixel_id, customer_email, customer_phone, external_id } = body
+    const { plan_id, event_name, session_id, event_id, pixel_id, customer_email, customer_phone, customer_name, external_id, value } = body
+    const tracking_params = sanitizeTrackingParams(body.tracking_params)
 
     if (!event_name) {
       return NextResponse.json({ error: 'Missing parameters' }, { status: 400 })
     }
 
-    if (event_name !== 'page_view' && event_name !== 'initiate_checkout') {
+    if (!['page_view', 'initiate_checkout', 'add_payment_info'].includes(event_name)) {
       return NextResponse.json({ error: 'Invalid event name' }, { status: 400 })
     }
 
@@ -104,15 +106,15 @@ export async function POST(req: NextRequest) {
     }
 
     // CAPI server-side (não-bloqueante)
-    const capiEventName = event_name === 'page_view' ? 'PageView' as const : 'InitiateCheckout' as const
+    const capiEventName = event_name === 'page_view' ? 'PageView' as const : event_name === 'add_payment_info' ? 'AddPaymentInfo' as const : 'InitiateCheckout' as const
     const finalEventId = event_id || `${event_name}_${crypto.randomUUID()}`
 
     if (producerId) {
       const userAgent = req.headers.get('user-agent') || ''
       const eventSourceUrl = req.headers.get('referer') || `${req.nextUrl.origin}/checkout/${plan_id || 'unknown'}`
 
-      // Envia CAPI de forma não-bloqueante
-      sendCapiEvent({
+      // after(): garante o envio CAPI mesmo após a resposta (serverless)
+      after(() => sendCapiEvent({
         eventId: finalEventId,
         eventName: capiEventName,
         planId: plan_id || undefined,
@@ -123,14 +125,15 @@ export async function POST(req: NextRequest) {
         userAgent,
         eventSourceUrl,
         trackingParams: tracking_params,
-        value: planValue,
+        value: typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : planValue,
         currency: 'BRL',
-        customerEmail: customer_email || undefined,
-        customerPhone: customer_phone || undefined,
+        customerEmail: typeof customer_email === 'string' ? customer_email : undefined,
+        customerPhone: typeof customer_phone === 'string' ? customer_phone : undefined,
+        customerName: typeof customer_name === 'string' ? customer_name : undefined,
         externalId: external_id || tracking_params?._fl_uid || undefined,
       }).catch(err => {
         console.error(`[Funnel CAPI] ${capiEventName} failed (non-blocking):`, err)
-      })
+      }))
     }
 
     return NextResponse.json({ success: true })

@@ -22,6 +22,12 @@ function matchOrderToCampaign(
   const utmSource = trackingParams.utm_source
   const src = trackingParams.src
 
+  // 0. Match por campaign_id explícito (template UTM com IDs, Fase 0)
+  const campaignIdParam = trackingParams.campaign_id
+  if (campaignIdParam && campaignById[campaignIdParam]) {
+    return { campaign: campaignById[campaignIdParam], matchField: 'campaign_id', matchValue: campaignIdParam }
+  }
+
   // 1. Match por utm_campaign → campaign_id direto
   if (utmCampaign && campaignById[utmCampaign]) {
     return { campaign: campaignById[utmCampaign], matchField: 'campaign_id', matchValue: utmCampaign }

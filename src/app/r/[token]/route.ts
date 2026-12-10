@@ -35,7 +35,7 @@ export async function GET(
 
   // UTMs e click IDs da query string
   const utmKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'src', 'sck']
-  const clickKeys = ['fbclid', 'ttclid', 'gclid']
+  const clickKeys = ['fbclid', 'ttclid', 'gclid', 'campaign_id', 'adset_id', 'ad_id']
 
   const trackingData: Record<string, string> = {}
 

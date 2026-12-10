@@ -9,6 +9,7 @@ import { decryptApiKey } from '@/lib/encryption'
 import { getClientIp } from '@/lib/client-ip'
 import { registerWaOrderNotice } from '@/lib/wa-order-notices'
 import { verifyOrigin } from '@/lib/csrf'
+import { sanitizeTrackingParams } from '@/lib/tracking-params'
 
 type PlanProduct = {
   id: string
@@ -94,19 +95,9 @@ export async function POST(req: NextRequest) {
       ? body.selected_order_bump_ids.filter((id: unknown): id is string => typeof id === 'string')
       : []
     const billingType = String(body.billing_type || 'CREDIT_CARD')
-    const trackingParams = body.tracking_params as Record<string, string> | undefined
-
-    if (trackingParams) {
-      const keys = Object.keys(trackingParams)
-      if (keys.length > 10) {
-        return NextResponse.json({ error: 'Tracking params inválidos.' }, { status: 400 })
-      }
-      for (const k of keys) {
-        if (k.length > 50 || String(trackingParams[k]).length > 256) {
-          return NextResponse.json({ error: 'Tracking params inválidos.' }, { status: 400 })
-        }
-      }
-    }
+    // Tracking nunca bloqueia a compra: allowlist descarta chaves
+    // desconhecidas (ex.: ctwa_clid forjado pelo web) e trunca valores.
+    const trackingParams = sanitizeTrackingParams(body.tracking_params)
 
     if (billingType !== 'PIX' && billingType !== 'CREDIT_CARD') {
       return NextResponse.json({ error: 'Forma de pagamento invalida.' }, { status: 400 })
