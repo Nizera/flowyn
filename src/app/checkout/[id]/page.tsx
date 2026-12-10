@@ -6,10 +6,41 @@ import { getPlatformAccess } from '@/lib/platform-access'
 import { normalizeCheckoutConfig } from '@/lib/checkout-customization'
 import { UrgencyCarousel } from '@/components/UrgencyCarousel'
 import { decryptApiKey } from '@/lib/encryption'
+import { buildCheckoutMetadata } from '@/lib/checkout-metadata'
+import type { Metadata } from 'next'
 
 interface CheckoutPageProps {
   params: Promise<{ id: string }>
   searchParams: Promise<{ preview?: string; draft?: string }>
+}
+
+export async function generateMetadata(props: CheckoutPageProps): Promise<Metadata> {
+  const { id } = await props.params
+  try {
+    const supabase = await createClient()
+    const { data: plan } = await supabase
+      .from('plans')
+      .select('id, product:products(id, name, short_description, description, logo_url, checkout_banner_url)')
+      .eq('id', id)
+      .maybeSingle()
+    const product = (Array.isArray(plan?.product) ? plan.product[0] : plan?.product) as
+      | { id: string; name: string; short_description?: string | null; description?: string | null; logo_url?: string | null; checkout_banner_url?: string | null }
+      | undefined
+    if (!product) return buildCheckoutMetadata({ planId: id })
+
+    // Preview de link compartilhado usa só a configuração publicada,
+    // nunca o rascunho do produtor.
+    const admin = createAdminClient()
+    const { data: customization } = await admin
+      .from('checkout_customizations')
+      .select('published_config')
+      .eq('product_id', product.id)
+      .maybeSingle()
+    const config = normalizeCheckoutConfig(customization?.published_config, product)
+    return buildCheckoutMetadata({ planId: id, product, config })
+  } catch {
+    return buildCheckoutMetadata({ planId: id })
+  }
 }
 
 function money(value: number) {
