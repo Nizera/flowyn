@@ -385,8 +385,8 @@ export async function GET(req: NextRequest) {
       const compositeKey = `${utmSource}_${params.utm_medium}`
       if (campaignNameLookup.has(norm(compositeKey))) return true
     }
-    // 5. Fallback: fbclid/fbc presentes → atribui a qualquer campanha Meta ativa
-    if ((fbclid || fbc) && Object.keys(campaignSpendMap).length > 0) return true
+    // fbclid/fbc sozinhos não casam com campanha nenhuma (antes inflava ROAS)
+    void fbclid; void fbc
     return false
   }
 

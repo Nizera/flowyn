@@ -325,7 +325,7 @@ export async function GET(req: NextRequest) {
       }
       if (tp.src && selectedSet.has(tp.src)) return true
       if (tp.utm_source && tp.utm_medium && selectedSet.has(`${tp.utm_source}_${tp.utm_medium}`)) return true
-      if ((tp.fbclid || tp._fbc) && selectedSet.size > 0) return true
+      // fbclid/fbc sozinhos não casam com campanha nenhuma
       return false
     }
 

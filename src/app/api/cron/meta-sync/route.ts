@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { getDecryptedToken } from '@/lib/meta-oauth'
 import { syncAccountFull } from '@/lib/meta-sync'
+import { parseSyncWindowDays } from '@/lib/meta-sync-window'
 import {
   parseMetaRateLimitHeader,
   checkSyncBudget,
@@ -22,6 +23,12 @@ export async function POST(req: NextRequest) {
 async function handleSync(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const accountId = searchParams.get('account_id')
+  // Default: sync incremental (últimos N dias; N = ?days= > env
+  // META_SYNC_WINDOW_DAYS > 7). Reconciliação completa só explícita:
+  // ?full=1 (ou ?reconcile=1), desde sync_from_date/created_at da conta.
+  const fullSync =
+    searchParams.get('full') === '1' || searchParams.get('reconcile') === '1'
+  const windowDays = parseSyncWindowDays(searchParams.get('days')) ?? undefined
 
   const authHeader = req.headers.get('Authorization') || ''
   const cronSecret = process.env.CRON_SECRET
@@ -80,31 +87,51 @@ async function handleSync(req: NextRequest) {
       }
 
       try {
-        const syncResult = await syncAccountFull(supabase, account.user_id, account.ad_account_id, accessToken, account.sync_from_date || account.created_at)
+        const syncResult = await syncAccountFull(
+          supabase,
+          account.user_id,
+          account.ad_account_id,
+          accessToken,
+          fullSync
+            ? { mode: 'full', syncFromDate: account.sync_from_date || account.created_at }
+            : { mode: 'incremental', windowDays }
+        )
         totalApiCalls += syncResult.totalApiCalls
 
         const budget = checkSyncBudget(parseMetaRateLimitHeader(syncResult.rateLimitHeader))
         await trackAdAccountUsage(account.user_id, account.ad_account_id, syncResult.totalApiCalls, syncResult.rateLimitHeader)
 
-        await supabase
-          .from('ad_accounts')
-          .update({ last_sync_at: new Date().toISOString() })
-          .eq('id', account.id)
+        // Token inválido não avança last_sync_at: o produtor precisa ver a
+        // conta como parada até reconectar.
+        if (!syncResult.tokenInvalid) {
+          await supabase
+            .from('ad_accounts')
+            .update({ last_sync_at: new Date().toISOString() })
+            .eq('id', account.id)
+        }
 
-        await supabase.from('sync_logs').insert({
-          user_id: account.user_id,
-          ad_account_id: account.ad_account_id,
-          sync_type: 'cron',
-          status: syncResult.errors.length > 0 ? 'partial' : 'completed',
-          api_calls_made: syncResult.totalApiCalls,
-          rows_synced: syncResult.totalRowsSynced,
-          error_message: syncResult.errors.length > 0 ? syncResult.errors.join('; ') : null,
-          completed_at: new Date().toISOString(),
-        })
+        // No token inválido, meta-sync já gravou sync_logs com
+        // status='token_invalid' + notificação in-app; não duplicar aqui.
+        if (!syncResult.tokenInvalid) {
+          await supabase.from('sync_logs').insert({
+            user_id: account.user_id,
+            ad_account_id: account.ad_account_id,
+            sync_type: fullSync ? 'cron_full' : 'cron',
+            status: syncResult.status,
+            api_calls_made: syncResult.totalApiCalls,
+            rows_synced: syncResult.totalRowsSynced,
+            error_message: syncResult.errors.length > 0 ? syncResult.errors.join('; ') : null,
+            completed_at: new Date().toISOString(),
+          })
+        }
 
         results.push({
           account_id: account.ad_account_id,
           account_name: account.ad_account_name,
+          status: syncResult.status,
+          error_code: syncResult.errorCode,
+          window: syncResult.window,
+          breakdowns: syncResult.breakdowns,
           rows_synced: syncResult.totalRowsSynced,
           api_calls: syncResult.totalApiCalls,
           errors: syncResult.errors.length > 0 ? syncResult.errors : undefined,
