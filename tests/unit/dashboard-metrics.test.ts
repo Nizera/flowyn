@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  ctrAll, cpcAll, cpm, cpa, roas, ratioOrNull,
+  ctrAll, cpcAll, cpm, cpa, roas, ratioOrNull, costPerMessagingConversation,
   orderGross, orderNet, isWhatsAppTracking, isCtwaTracking,
   periodBoundsBr, brDateKey, eachDay, allocateFixedCost, isAggregatedInsightRow,
 } from '../../src/lib/dashboard-metrics.ts'
@@ -19,6 +19,12 @@ test('razão sem denominador é null, não zero', () => {
   assert.equal(cpa(100, 0), null)
   assert.equal(roas(100, 0), null)
   assert.equal(ratioOrNull(0, 10), 0)
+})
+
+test('custo por conversa WhatsApp: gasto das campanhas com conversas ÷ conversas; sem conversa é null', () => {
+  assert.equal(costPerMessagingConversation(30, 6), 5)
+  assert.equal(costPerMessagingConversation(30, 0), null)
+  assert.equal(costPerMessagingConversation(0, 6), 0)
 })
 
 test('receita bruta inclui bump; líquida usa net_value com fallback', () => {
