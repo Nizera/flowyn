@@ -1,5 +1,6 @@
 import 'server-only'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isNativeWaAgentEnabled } from '@/lib/feature-flags'
 
 const PROVIDER_ENDPOINTS: Record<string, string> = {
   openai: 'https://api.openai.com/v1/chat/completions',
@@ -35,6 +36,10 @@ export async function processWaAgentMessage(
   automatic = false,
   evolution = false,
 ) {
+  // Agente nativo aposentado por enquanto (Muse Connect no lugar).
+  // Religar: WA_NATIVE_AGENT_ENABLED=true. Ver src/lib/feature-flags.ts.
+  if (!isNativeWaAgentEnabled()) return null
+
   // Buscar config do agente
   const { data: config, error: configError } = await supabase
     .from('wa_agent_configs')
