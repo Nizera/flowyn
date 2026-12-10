@@ -283,7 +283,7 @@ export default function DashboardPage() {
             <div className="h-3 w-24 bg-surface rounded mb-2" /><div className="h-10 w-32 bg-surface rounded mb-4" /><div className="h-3 w-20 bg-surface rounded" />
           </div>
         </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">{[...Array(6)].map((_, i) => <div key={i} className="bg-card rounded-2xl p-4 border border-border h-28"><div className="h-3 w-20 bg-surface rounded mb-2" /><div className="h-7 w-16 bg-surface rounded" /></div>)}</div>
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">{[...Array(5)].map((_, i) => <div key={i} className="bg-card rounded-2xl p-4 border border-border h-28"><div className="h-3 w-20 bg-surface rounded mb-2" /><div className="h-7 w-16 bg-surface rounded" /></div>)}</div>
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">{[...Array(4)].map((_, i) => <div key={i} className="bg-card rounded-2xl p-5 border border-border h-64"><div className="h-4 w-32 bg-surface rounded mb-4" /><div className="space-y-3">{[...Array(5)].map((_, j) => <div key={j} className="h-8 bg-surface rounded" />)}</div></div>)}</div>
       </div>
     )
@@ -338,8 +338,8 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Filters: barra fixa ao rolar (dentro da área rolável do layout) */}
+      <div className="sticky top-0 z-20 -mx-4 flex flex-wrap items-center gap-3 border-b border-border/60 bg-background/90 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
         <DashboardFilters
           dateRange={dateRange}
           onDateRangeChange={setDateRange}
@@ -355,6 +355,12 @@ export default function DashboardPage() {
         )}
       </div>
 
+      {/* Resultado: receita, meta e KPIs financeiros (cada métrica uma vez) */}
+      <section aria-labelledby="dashboard-resultado" className="space-y-4">
+        <div>
+          <h2 id="dashboard-resultado" className="text-base font-black text-foreground">Resultado</h2>
+          <p className="text-xs text-muted">Receita, lucro e reembolsos no período.</p>
+        </div>
       {/* Hero Revenue Card & Sales Goal Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <section className="lg:col-span-8 bg-card text-foreground rounded-2xl p-6 border border-border shadow-sm relative overflow-hidden flex flex-col justify-between group min-h-[220px]">
@@ -410,16 +416,11 @@ export default function DashboardPage() {
       </div>
 
       {/* KPI Grid: sparkline só onde há série real (ROAS e receita − gasto) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
         <KpiCard
           label="Não Rastreados"
           subtitle={selectedCampaigns && selectedCampaigns.size > 0 ? "Não atribuídas a esta campanha" : "Vendas orgânicas/diretas"}
           value={s.untracked_orders.toLocaleString('pt-BR')}
-        />
-        <KpiCard
-          label="Ticket Médio"
-          subtitle="Receita rastreada (bruta) por pedido"
-          value={s.ticket_medio === null ? '—' : currency(s.ticket_medio)}
         />
         <KpiCard
           label="Vendas Totais"
@@ -431,7 +432,7 @@ export default function DashboardPage() {
           subtitle="Retorno sobre investimento"
           value={formatRatio(s.roas)}
           sparklineData={roasSparkline}
-          sparklineColor="#10b981"
+          sparklineColor="var(--color-chart-positive)"
         />
         <KpiCard
           label="Lucro Líquido"
@@ -439,7 +440,7 @@ export default function DashboardPage() {
           value={currency(s.net_profit)}
           isPositive={s.net_profit >= 0}
           sparklineData={profitApproxSparkline}
-          sparklineColor="#059669"
+          sparklineColor="var(--color-chart-positive-strong)"
         />
         <KpiCard
           label="Reembolsos"
@@ -448,25 +449,95 @@ export default function DashboardPage() {
         />
       </div>
 
-      {/* 4-Column Grid: Funnel | Payment Status | Revenue vs Spend | Recent Sales */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+      </section>
+
+      {/* Aquisição: funil, receita × investimento e campanhas */}
+      <section aria-labelledby="dashboard-aquisicao" className="space-y-4">
+        <div>
+          <h2 id="dashboard-aquisicao" className="text-base font-black text-foreground">Aquisição</h2>
+          <p className="text-xs text-muted">De onde vêm as vendas e quanto custa trazê-las.</p>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
         {/* Conversion Funnel */}
         <section>
           <FunnelChart dateRange={dateRange} selectedCampaigns={selectedCampaigns} />
         </section>
 
+        {/* Revenue vs Ad Spend Chart (Compact) */}
+        <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
+          <RevenueSpendChart data={data?.spend_over_time || []} compact />
+        </section>
+
+        </div>
+      {/* Campaign Breakdown Table */}
+      <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
+        <h3 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h3>
+        {data?.campaigns && data.campaigns.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] text-left border-collapse">
+              <caption className="sr-only">Desempenho por campanha no período selecionado</caption>
+              <thead>
+                <tr className="border-b border-border text-muted">
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider">Campanha</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Investimento</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Impressões</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CTR (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC (todos)</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPM</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Pedidos</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Receita</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPA</th>
+                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">ROAS</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.campaigns.map((c) => (
+                  <tr key={c.campaign_id} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
+                    <td className="py-2.5 px-3 text-[11px] font-semibold text-foreground truncate max-w-[200px]" title={c.campaign_name || c.campaign_id}>{c.campaign_name || c.campaign_id}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.spend)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.clicks.toLocaleString('pt-BR')}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.impressions.toLocaleString('pt-BR')}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.ctr === null ? '—' : `${c.ctr.toFixed(2).replace('.', ',')}%`}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpc === null ? '—' : currency(c.cpc)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpm === null ? '—' : currency(c.cpm)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.orders.toLocaleString('pt-BR')}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.revenue)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpa === null ? '—' : currency(c.cpa)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{formatRatio(c.roas)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="py-8 text-center text-[11px] text-muted">
+            Nenhuma campanha com dados no período. Sincronize as contas Meta Ads para ver o desempenho aqui.
+          </p>
+        )}
+      </section>
+
+      </section>
+
+      {/* Operação: status dos pagamentos, vendas recentes e resumo */}
+      <section aria-labelledby="dashboard-operacao" className="space-y-4">
+        <div>
+          <h2 id="dashboard-operacao" className="text-base font-black text-foreground">Operação</h2>
+          <p className="text-xs text-muted">Pagamentos, pedidos recentes e canais.</p>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
         {/* Payment Status Donut */}
         <section className="bg-card rounded-2xl p-5 border border-border shadow-sm flex flex-col">
           <h3 className="text-sm font-bold text-foreground mb-4">Receita por Status</h3>
           {(() => {
             const statusColors: Record<string, string> = {
-              paid: '#10b981',
-              pending: '#f59e0b',
-              refunded: '#fb7185',
-              chargeback: '#be123c',
-              cancelled: '#64748b',
-              refused: '#e11d48',
-              failed: '#7c3aed',
+              paid: 'var(--color-status-paid)',
+              pending: 'var(--color-status-pending)',
+              refunded: 'var(--color-status-refunded)',
+              chargeback: 'var(--color-status-chargeback)',
+              cancelled: 'var(--color-status-cancelled)',
+              refused: 'var(--color-status-refused)',
+              failed: 'var(--color-status-failed)',
             }
             const statusLabels: Record<string, string> = {
               paid: 'Pago',
@@ -486,7 +557,7 @@ export default function DashboardPage() {
                 label: statusLabels[b.status] || 'Outro',
                 value: b.total,
                 count: b.count,
-                color: statusColors[b.status] || '#cbd5e1',
+                color: statusColors[b.status] || 'var(--color-status-unknown)',
               }))
 
             const totalCount = segments.reduce((sum, seg) => sum + seg.count, 0)
@@ -566,117 +637,58 @@ export default function DashboardPage() {
           })()}
         </section>
 
-        {/* Revenue vs Ad Spend Chart (Compact) */}
-        <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
-          <RevenueSpendChart data={data?.spend_over_time || []} compact />
-        </section>
-
-        {/* Recent Sales Table (Compact) */}
-        <section className="bg-card rounded-2xl p-5 border border-border shadow-sm flex flex-col">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold text-foreground">Vendas Recentes</h3>
-            <Link href="/dashboard/sales" className="inline-flex min-h-8 items-center text-[11px] font-bold text-orange-700 dark:text-orange-300 bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/30 hover:bg-primary/20 transition-colors">
-              Ver todas
-            </Link>
-          </div>
-          <div className="overflow-x-auto flex-1">
-            <table className="w-full min-w-[340px] text-left border-collapse">
-              <caption className="sr-only">Lista de vendas recentes</caption>
-              <thead>
-                <tr className="border-b border-border text-muted">
-                  <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Pedido</th>
-                  <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Cliente</th>
-                  <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider text-right">Valor</th>
-                  <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Array.isArray(data?.recent_sales) && data.recent_sales.length > 0 ? (
-                  data.recent_sales.slice(0, 5).map((sale, i) => (
-                    <tr key={sale.id || `${sale.customer_name}-${sale.amount}-${i}`} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
-                      <td className="py-2 px-2 text-[11px] font-mono text-muted">#{sale.id?.slice(0, 8) || `00${i + 1}`}</td>
-                      <td className="py-2 px-2 text-[11px] font-semibold text-foreground truncate max-w-[80px]" title={sale.customer_name || undefined}>{sale.customer_name || 'Cliente'}</td>
-                      <td className="py-2 px-2 text-[11px] font-black text-foreground text-right">{currency(sale.amount)}</td>
-                      <td className="py-2 px-2">
-                        <StatusBadge status={sale.status} />
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="py-8 text-center">
-                      <p className="text-[11px] text-muted mb-1">Nenhuma venda recente</p>
-                      <p className="text-[11px] text-muted">Vendas aparecerão aqui após o primeiro pagamento</p>
+          <div className="lg:col-span-2 flex [&>section]:flex-1">
+      {/* Recent Sales Table (Compact) */}
+      <section className="bg-card rounded-2xl p-5 border border-border shadow-sm flex flex-col">
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-bold text-foreground">Vendas Recentes</h3>
+          <Link href="/dashboard/sales" className="inline-flex min-h-8 items-center text-[11px] font-bold text-orange-700 dark:text-orange-300 bg-primary/10 px-2.5 py-0.5 rounded-full border border-primary/30 hover:bg-primary/20 transition-colors">
+            Ver todas
+          </Link>
+        </div>
+        <div className="overflow-x-auto flex-1">
+          <table className="w-full min-w-[340px] text-left border-collapse">
+            <caption className="sr-only">Lista de vendas recentes</caption>
+            <thead>
+              <tr className="border-b border-border text-muted">
+                <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Pedido</th>
+                <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Cliente</th>
+                <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider text-right">Valor</th>
+                <th scope="col" className="py-2 px-2 text-[10px] font-bold uppercase tracking-wider">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Array.isArray(data?.recent_sales) && data.recent_sales.length > 0 ? (
+                data.recent_sales.slice(0, 5).map((sale, i) => (
+                  <tr key={sale.id || `${sale.customer_name}-${sale.amount}-${i}`} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
+                    <td className="py-2 px-2 text-[11px] font-mono text-muted">#{sale.id?.slice(0, 8) || `00${i + 1}`}</td>
+                    <td className="py-2 px-2 text-[11px] font-semibold text-foreground truncate max-w-[80px]" title={sale.customer_name || undefined}>{sale.customer_name || 'Cliente'}</td>
+                    <td className="py-2 px-2 text-[11px] font-black text-foreground text-right">{currency(sale.amount)}</td>
+                    <td className="py-2 px-2">
+                      <StatusBadge status={sale.status} />
                     </td>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-
-      {/* Campaign Breakdown Table */}
-      <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
-        <h3 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h3>
-        {data?.campaigns && data.campaigns.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left border-collapse">
-              <caption className="sr-only">Desempenho por campanha no período selecionado</caption>
-              <thead>
-                <tr className="border-b border-border text-muted">
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider">Campanha</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Investimento</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques (todos)</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Impressões</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CTR (todos)</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC (todos)</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPM</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Pedidos</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Receita</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPA</th>
-                  <th scope="col" className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">ROAS</th>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={4} className="py-8 text-center">
+                    <p className="text-[11px] text-muted mb-1">Nenhuma venda recente</p>
+                    <p className="text-[11px] text-muted">Vendas aparecerão aqui após o primeiro pagamento</p>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {data.campaigns.map((c) => (
-                  <tr key={c.campaign_id} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
-                    <td className="py-2.5 px-3 text-[11px] font-semibold text-foreground truncate max-w-[200px]" title={c.campaign_name || c.campaign_id}>{c.campaign_name || c.campaign_id}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.spend)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.clicks.toLocaleString('pt-BR')}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.impressions.toLocaleString('pt-BR')}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.ctr === null ? '—' : `${c.ctr.toFixed(2).replace('.', ',')}%`}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpc === null ? '—' : currency(c.cpc)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpm === null ? '—' : currency(c.cpm)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.orders.toLocaleString('pt-BR')}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.revenue)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpa === null ? '—' : currency(c.cpa)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{formatRatio(c.roas)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="py-8 text-center text-[11px] text-muted">
-            Nenhuma campanha com dados no período. Sincronize as contas Meta Ads para ver o desempenho aqui.
-          </p>
-        )}
+              )}
+            </tbody>
+          </table>
+        </div>
       </section>
 
-      {/* KPI Summary Footer Bar (Nexora Style) */}
-      <div className="bg-card rounded-2xl p-4 sm:p-5 border border-border shadow-sm grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-center items-center">
-        <div>
-          <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Total Faturado</p>
-          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{currency(s.total_sales)}</p>
+          </div>
         </div>
+      {/* KPI Summary Footer Bar (Nexora Style) */}
+      <div className="bg-card rounded-2xl p-4 sm:p-5 border border-border shadow-sm grid grid-cols-2 lg:grid-cols-4 gap-4 text-center items-center">
         <div>
           <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Pedidos Pagos</p>
           <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{s.total_paid.toLocaleString('pt-BR')}</p>
-        </div>
-        <div>
-          <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Ticket Médio</p>
-          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{s.ticket_medio === null ? '—' : currency(s.ticket_medio)}</p>
         </div>
         <div>
           <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Margem de Lucro</p>
@@ -695,6 +707,7 @@ export default function DashboardPage() {
           </p>
         </div>
       </div>
+      </section>
     </div>
   )
 }
@@ -720,7 +733,7 @@ function KpiCard({ label, subtitle, value, isPositive, sparklineData, sparklineC
       {/* Sparkline só com série real (≥2 pontos); sem dados, nada é desenhado */}
       {sparklineData && sparklineData.length >= 2 && (
         <div className="w-full shrink-0 -mx-4 -mb-4 overflow-hidden rounded-b-2xl">
-          <KpiSparkline data={sparklineData} color={sparklineColor || '#f97316'} isPositive={isPositive} />
+          <KpiSparkline data={sparklineData} color={sparklineColor || 'var(--color-chart-revenue)'} isPositive={isPositive} />
         </div>
       )}
     </div>

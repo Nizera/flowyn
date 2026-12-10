@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useEffect } from 'react'
+import { resolveChartColor } from './chart-colors'
 
 interface KpiSparklineProps {
   data: number[]
@@ -40,17 +41,7 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
     const ro = new ResizeObserver(() => { syncSize(); draw() })
     ro.observe(canvas)
 
-    // Parse hex color to rgb
-    function hexToRgb(hex: string): { r: number; g: number; b: number } {
-      const h = hex.replace('#', '')
-      return {
-        r: parseInt(h.substring(0, 2), 16),
-        g: parseInt(h.substring(2, 4), 16),
-        b: parseInt(h.substring(4, 6), 16),
-      }
-    }
-
-    const rgb = hexToRgb(color)
+    const rgb = resolveChartColor(color, canvas)
     void isPositive
 
     // Só desenha a série real recebida: sem dados (ou 1 ponto) não inventa
@@ -132,9 +123,17 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
 
     animFrame = requestAnimationFrame(draw)
 
+    // Token muda com o tema: redesenha quando a classe do <html> troca.
+    const themeObserver = new MutationObserver(() => {
+      Object.assign(rgb, resolveChartColor(color, canvas))
+      draw()
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+
     return () => {
       cancelAnimationFrame(animFrame)
       ro.disconnect()
+      themeObserver.disconnect()
     }
   }, [data, color, isPositive])
 

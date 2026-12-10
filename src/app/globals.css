@@ -15,6 +15,24 @@
   --color-surface-elevated: #f1f3f5;
   --color-muted: rgba(0, 0, 0, 0.62);
   --color-subtle: rgba(0, 0, 0, 0.55);
+  /* Séries de gráfico (funil, receita × gasto, sparklines, donut) */
+  --color-chart-revenue: #ea580c;
+  --color-chart-spend: #475569;
+  --color-chart-positive: #059669;
+  --color-chart-positive-strong: #047857;
+  --color-chart-funnel-1: #2563eb;
+  --color-chart-funnel-2: #7c3aed;
+  --color-chart-funnel-3: #db2777;
+  --color-chart-funnel-4: #ea580c;
+  --color-chart-funnel-5: #059669;
+  --color-status-paid: #059669;
+  --color-status-pending: #d97706;
+  --color-status-refunded: #f43f5e;
+  --color-status-chargeback: #be123c;
+  --color-status-cancelled: #64748b;
+  --color-status-refused: #e11d48;
+  --color-status-failed: #7c3aed;
+  --color-status-unknown: #94a3b8;
   --font-sans: var(--font-inter);
   --font-display: var(--font-playfair);
 }
@@ -33,6 +51,24 @@
   --color-surface-elevated: #2d3138;
   --color-muted: rgba(255, 255, 255, 0.68);
   --color-subtle: rgba(255, 255, 255, 0.55);
+  /* Séries de gráfico: tons mais claros para contraste no escuro */
+  --color-chart-revenue: #fb923c;
+  --color-chart-spend: #94a3b8;
+  --color-chart-positive: #34d399;
+  --color-chart-positive-strong: #10b981;
+  --color-chart-funnel-1: #60a5fa;
+  --color-chart-funnel-2: #a78bfa;
+  --color-chart-funnel-3: #f472b6;
+  --color-chart-funnel-4: #fb923c;
+  --color-chart-funnel-5: #34d399;
+  --color-status-paid: #34d399;
+  --color-status-pending: #fbbf24;
+  --color-status-refunded: #fb7185;
+  --color-status-chargeback: #f43f5e;
+  --color-status-cancelled: #94a3b8;
+  --color-status-refused: #fb7185;
+  --color-status-failed: #a78bfa;
+  --color-status-unknown: #64748b;
 }
 
 ::selection {

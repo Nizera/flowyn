@@ -19,11 +19,11 @@ const SOURCE_LABELS: Record<string, string> = {
 }
 
 const STAGE_META = [
-  { color: '#3b82f6', description: 'Usuários clicaram no anúncio', Icon: MousePointerClick },
-  { color: '#8b5cf6', description: 'Usuários visitaram a página', Icon: Eye },
-  { color: '#ec4899', description: 'Usuários iniciaram o checkout', Icon: ShoppingCart },
-  { color: '#f97316', description: 'Compras iniciadas', Icon: CreditCard },
-  { color: '#10b981', description: 'Compras aprovadas', Icon: CheckCircle },
+  { color: 'var(--color-chart-funnel-1)', description: 'Usuários clicaram no anúncio', Icon: MousePointerClick },
+  { color: 'var(--color-chart-funnel-2)', description: 'Usuários visitaram a página', Icon: Eye },
+  { color: 'var(--color-chart-funnel-3)', description: 'Usuários iniciaram o checkout', Icon: ShoppingCart },
+  { color: 'var(--color-chart-funnel-4)', description: 'Compras iniciadas', Icon: CreditCard },
+  { color: 'var(--color-chart-funnel-5)', description: 'Compras aprovadas', Icon: CheckCircle },
 ]
 
 export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adAccountId?: string; dateRange?: { from: string; to: string }; selectedCampaigns?: Set<string> | null }) {
@@ -57,7 +57,7 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
             name: s.name,
             value: s.value,
             source: s.source,
-            color: meta?.color || '#64748b',
+            color: meta?.color || 'var(--color-status-cancelled)',
             description: meta?.description || '',
             icon: IconComp ? <IconComp className="h-4 w-4" /> : null,
           }
@@ -139,9 +139,9 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
                   className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 rounded-lg transition-[width] duration-500 ease-out"
                   style={{
                     width: `${width}%`,
-                    backgroundColor: hasData ? `${stage.color}20` : 'rgba(148, 163, 184, 0.08)',
-                    borderLeft: hasData ? `3px solid ${stage.color}` : '2px solid rgba(148, 163, 184, 0.2)',
-                    borderRight: hasData ? `3px solid ${stage.color}` : '2px solid rgba(148, 163, 184, 0.2)',
+                    backgroundColor: hasData ? `color-mix(in srgb, ${stage.color} 13%, transparent)` : 'color-mix(in srgb, var(--color-status-cancelled) 8%, transparent)',
+                    borderLeft: hasData ? `3px solid ${stage.color}` : '2px solid color-mix(in srgb, var(--color-status-cancelled) 20%, transparent)',
+                    borderRight: hasData ? `3px solid ${stage.color}` : '2px solid color-mix(in srgb, var(--color-status-cancelled) 20%, transparent)',
                   }}
                 />
 
@@ -149,7 +149,7 @@ export function FunnelChart({ adAccountId, dateRange, selectedCampaigns }: { adA
                   <div
                     className="p-1 rounded-md flex shrink-0 items-center justify-center transition-transform motion-safe:group-hover:scale-110"
                     style={{
-                      backgroundColor: `${stage.color}18`,
+                      backgroundColor: `color-mix(in srgb, ${stage.color} 10%, transparent)`,
                       color: stage.color,
                     }}
                   >
