@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   computeCouponDiscount,
+  couponCodeFromSearch,
   isValidCouponCode,
   normalizeCouponCode,
   validateCouponForPlan,
@@ -47,6 +48,16 @@ test('código normaliza e valida formato', () => {
   assert.equal(isValidCouponCode('A'), false)
   assert.equal(isValidCouponCode('CEIA 10'), false)
   assert.equal(normalizeCouponCode(123), '')
+})
+
+test('cupom pré-aplicado vem da URL (cupom ou coupon), normalizado', () => {
+  assert.equal(couponCodeFromSearch('?cupom=CEIA990'), 'CEIA990')
+  assert.equal(couponCodeFromSearch('?coupon=ceia990&utm_source=whatsapp'), 'CEIA990')
+  assert.equal(couponCodeFromSearch('?utm_source=whatsapp'), '')
+  assert.equal(couponCodeFromSearch('?cupom='), '')
+  assert.equal(couponCodeFromSearch('?cupom=A'), '')
+  assert.equal(couponCodeFromSearch('?cupom=CEIA%2010'), '')
+  assert.equal(couponCodeFromSearch(''), '')
 })
 
 test('cupom válido para o plano', () => {
