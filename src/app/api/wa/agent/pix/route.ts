@@ -6,6 +6,7 @@ import { decryptApiKey } from '@/lib/encryption'
 import { hashIdentifier } from '@/lib/hash'
 import { getPlatformAccess } from '@/lib/platform-access'
 import { isValidCpfCnpj, isValidEmail, isValidPhone } from '@/lib/validation'
+import { buildWaAgentTrackingParams, isValidCtwaClid } from '@/lib/wa-sales-marking'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 // Endpoint for external sales agents (Muse Connect). It reuses the normal
@@ -184,6 +185,12 @@ export async function POST(req: NextRequest) {
     return json({ error: 'Order bumps invalidos.' }, 400)
   }
   if (selectedOrderBumpIds.length > 10) return json({ error: 'Order bumps invalidos.' }, 400)
+  // Optional click-to-WhatsApp click id captured by the agent from the ad
+  // referral; used only to attribute the Purchase on Meta.
+  const ctwaClid = typeof body.ctwa_clid === 'string' ? body.ctwa_clid.trim() : null
+  if (body.ctwa_clid !== undefined && body.ctwa_clid !== null && !isValidCtwaClid(ctwaClid)) {
+    return json({ error: 'ctwa_clid invalido.' }, 400)
+  }
 
   if (!customerName || customerName.length < 2 || customerName.length > 120) {
     return json({ error: 'Informe o nome do cliente.' }, 400)
@@ -321,20 +328,13 @@ export async function POST(req: NextRequest) {
         status: 'pending',
         asaas_customer_id: asaasCustomer.id,
         payment_provider: 'asaas',
-        tracking_params: authContext.mode === 'legacy'
-          ? {
-              wa_agent: 'ceia-whatsapp',
-              wa_agent_idempotency_key: idempotencyKey,
-              source: 'whatsapp_agent',
-              ...(effectiveBumps.length > 0 ? { order_bump_ids: effectiveBumps.map(b => b.id) } : {}),
-            }
-          : {
-              wa_agent: 'muse-connect',
-              wa_agent_user_id: authContext.auth.userId,
-              wa_agent_idempotency_key: idempotencyKey,
-              source: 'producer_agent',
-              ...(effectiveBumps.length > 0 ? { order_bump_ids: effectiveBumps.map(b => b.id) } : {}),
-            },
+        tracking_params: buildWaAgentTrackingParams({
+          mode: authContext.mode,
+          userId: authContext.mode === 'producer' ? authContext.auth.userId : undefined,
+          idempotencyKey,
+          orderBumpIds: effectiveBumps.map(b => b.id),
+          ctwaClid,
+        }),
         client_ip: null,
         user_agent: authContext.mode === 'legacy' ? 'wa-agent' : 'muse-connect',
         includes_order_bump: orderBumpAmount > 0,

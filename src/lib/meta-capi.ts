@@ -4,6 +4,7 @@ import crypto from 'crypto'
 // CORREÇÃO W5 (auditoria tracking): META_GRAPH_API era hardcoded aqui e em
 // meta-graph-api.ts. Agora importamos o GRAPH_API canonico (single source of truth).
 import { GRAPH_API } from '@/lib/meta-graph-api'
+import { resolveCapiActionSource } from '@/lib/wa-sales-marking'
 
 // Token global META_CAPI_ACCESS_TOKEN mantido APENAS como fallback para pixels
 // da própria Flowyn (ambiente dev/teste). Em produção multi-produtor, cada pixel
@@ -282,14 +283,24 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
     if (tp.utm_term) customData.utm_term = tp.utm_term
   }
 
+  // Venda fechada no WhatsApp vindo de anúncio: com ctwa_clid o evento é de
+  // mensageria e a Meta atribui à campanha clique-para-WhatsApp. Sem ele,
+  // mantém o evento de site de sempre.
+  const actionSource = resolveCapiActionSource(data.trackingParams)
+  if (actionSource.actionSource === 'business_messaging') {
+    userData.ctwa_clid = actionSource.ctwaClid
+  }
+
   const payload = {
     data: [
       {
         event_name: data.eventName,
         event_time: Math.floor(Date.now() / 1000),
         event_id: data.eventId,
-        action_source: 'website',
-        event_source_url: data.eventSourceUrl,
+        action_source: actionSource.actionSource,
+        ...(actionSource.actionSource === 'business_messaging'
+          ? { messaging_channel: actionSource.messagingChannel }
+          : { event_source_url: data.eventSourceUrl }),
         user_data: userData,
         custom_data: Object.keys(customData).length > 0 ? customData : undefined,
       },
