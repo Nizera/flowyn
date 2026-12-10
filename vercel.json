@@ -1,3 +1,11 @@
 {
-  "regions": ["gru1"]
+  "regions": [
+    "gru1"
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/capi-outbox",
+      "schedule": "*/5 * * * *"
+    }
+  ]
 }
