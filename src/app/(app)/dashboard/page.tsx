@@ -5,7 +5,7 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { BadgeCard } from '@/components/BadgeCard'
 import { DashboardFilters } from './DashboardFilters'
-import { TrendingUp, CreditCard, CheckCircle, Undo, Clock, AlertCircle, RefreshCw, Unlink } from 'lucide-react'
+import { CheckCircle, Undo, Clock, AlertCircle, RefreshCw, XCircle, Ban, AlertTriangle, HelpCircle } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { currency } from '@/lib/format'
 import { KpiSparkline } from './KpiSparkline'
@@ -30,26 +30,33 @@ interface Summary {
   total_paid: number
   tracked_revenue: number
   tracked_orders: number
+  attributed_revenue: number
+  attributed_orders: number
+  whatsapp_revenue: number
+  whatsapp_orders: number
+  ctwa_revenue: number
+  ctwa_orders: number
   untracked_revenue: number
   untracked_orders: number
-  roas: number
+  roas: number | null
   net_profit: number
   total_orders: number
   pending_revenue: number
   refunded_revenue: number
-  profit_margin: number
-  arpu: number
-  chargeback_rate: number
+  profit_margin: number | null
+  arpu: number | null
+  ticket_medio: number | null
+  chargeback_rate: number | null
   chargeback_count: number
   chargeback_revenue: number
   total_impressions: number
   total_clicks: number
-  aggregate_ctr: number
-  aggregate_cpc: number
-  aggregate_cpm: number
+  aggregate_ctr: number | null
+  aggregate_cpc: number | null
+  aggregate_cpm: number | null
   total_taxes: number
   total_production_costs: number
-  roi: number
+  roi: number | null
 }
 
 interface Sale {
@@ -71,23 +78,39 @@ interface DashboardData {
   recent_sales?: Sale[]
   spend_over_time: Array<{ date: string; spend: number; revenue: number }>
   payment_breakdown?: PaymentBreakdown[]
-  campaigns?: Array<{ campaign_id: string; campaign_name: string; spend: number; impressions: number; clicks: number; cpc: number; cpm: number }>
+  campaigns?: Array<{
+    campaign_id: string; campaign_name: string; spend: number; impressions: number; clicks: number
+    ctr: number | null; cpc: number | null; cpm: number | null
+    orders: number; revenue: number; cpa: number | null; roas: number | null
+  }>
+  synced_campaigns?: number
+  data_source?: string
+  last_sync_at?: string | null
 }
 
 const EMPTY_SUMMARY: Summary = {
   total_revenue: 0, total_spend: 0, total_sales: 0, total_paid: 0,
-  tracked_revenue: 0, tracked_orders: 0, untracked_revenue: 0, untracked_orders: 0,
-  roas: 0, net_profit: 0, total_orders: 0, pending_revenue: 0, refunded_revenue: 0,
-  profit_margin: 0, arpu: 0, chargeback_rate: 0, chargeback_count: 0,
+  tracked_revenue: 0, tracked_orders: 0,
+  attributed_revenue: 0, attributed_orders: 0,
+  whatsapp_revenue: 0, whatsapp_orders: 0, ctwa_revenue: 0, ctwa_orders: 0,
+  untracked_revenue: 0, untracked_orders: 0,
+  roas: null, net_profit: 0, total_orders: 0, pending_revenue: 0, refunded_revenue: 0,
+  profit_margin: null, arpu: null, ticket_medio: null, chargeback_rate: null, chargeback_count: 0,
   chargeback_revenue: 0, total_impressions: 0, total_clicks: 0,
-  aggregate_ctr: 0, aggregate_cpc: 0, aggregate_cpm: 0,
-  total_taxes: 0, total_production_costs: 0, roi: 0,
+  aggregate_ctr: null, aggregate_cpc: null, aggregate_cpm: null,
+  total_taxes: 0, total_production_costs: 0, roi: null,
+}
+
+function formatRatio(value: number | null | undefined, suffix = 'x'): string {
+  return value === null || value === undefined ? '—' : `${value.toFixed(2)}${suffix}`
 }
 
 function getDefaultDateRange() {
-  const now = new Date()
-  const from = new Date(now.getTime() - 7 * 86400000) // Default to 7 days for closer zoom
-  return { from: from.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }), to: now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) }
+  // Últimos 7 dias inclusivos: hoje e os 6 anteriores (fuso de Brasília).
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  const from = new Date(`${today}T12:00:00Z`)
+  from.setUTCDate(from.getUTCDate() - 6)
+  return { from: from.toISOString().slice(0, 10), to: today }
 }
 
 const STORAGE_KEY = 'flowyn_dashboard_filters'
@@ -119,6 +142,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [syncingAll, setSyncingAll] = useState(false)
+  const [syncMessage, setSyncMessage] = useState<string | null>(null)
 
   const persisted = useMemo(() => loadPersistedFilters(), [])
   const [dateRange, setDateRange] = useState(persisted?.dateRange || getDefaultDateRange)
@@ -129,23 +153,46 @@ export default function DashboardPage() {
 
   async function handleSyncAllActive() {
     setSyncingAll(true)
+    setSyncMessage(null)
+    const failures: string[] = []
     try {
       const resAccounts = await fetch('/api/meta-ads/campaigns?action=accounts')
+      if (!resAccounts.ok) throw new Error(`HTTP ${resAccounts.status}`)
       const dataAccounts = await resAccounts.json()
       const activeAccounts = (dataAccounts.accounts || []).filter((a: any) => a.sync_enabled !== false)
 
       for (const acc of activeAccounts) {
-        await fetch('/api/meta-ads/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ad_account_id: acc.ad_account_id }),
-        })
+        const label = acc.ad_account_name || acc.ad_account_id
+        try {
+          const res = await fetch('/api/meta-ads/sync', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ad_account_id: acc.ad_account_id }),
+          })
+          const body = await res.json().catch(() => ({}))
+          if (!res.ok) {
+            failures.push(`${label}: ${body?.error || `HTTP ${res.status}`}`)
+          } else if (Array.isArray(body?.errors) && body.errors.length > 0) {
+            failures.push(`${label}: ${body.errors.join('; ')}`)
+          }
+        } catch {
+          failures.push(`${label}: falha de rede`)
+        }
       }
-      window.location.reload()
+      if (activeAccounts.length === 0) {
+        setSyncMessage('Nenhuma conta ativa para sincronizar.')
+      } else if (failures.length > 0) {
+        setSyncMessage(`Erro ao sincronizar — ${failures.join(' · ')}`)
+      } else {
+        setSyncMessage('Sincronização concluída.')
+      }
     } catch (e) {
       console.error('Sync all error:', e)
+      setSyncMessage('Erro ao sincronizar: não foi possível listar as contas.')
     } finally {
       setSyncingAll(false)
+      // Atualiza os números com o que houver no cache, sem recarregar a página.
+      fetchDataRef.current?.()
     }
   }
 
@@ -166,6 +213,7 @@ export default function DashboardPage() {
   }, [dateRange, selectedCampaigns])
 
   const fetchRequestRef = useRef(0)
+  const fetchDataRef = useRef<(() => void) | null>(null)
 
   const fetchData = useCallback(async () => {
     const requestId = ++fetchRequestRef.current
@@ -199,6 +247,8 @@ export default function DashboardPage() {
     }
   }, [dateRange, selectedCampaigns])
 
+  fetchDataRef.current = fetchData
+
   useEffect(() => {
     fetchData()
   }, [fetchData])
@@ -207,30 +257,14 @@ export default function DashboardPage() {
 
   const [tooltip, setTooltip] = useState<{ x: number; y: number; label: string; value: string } | null>(null)
 
-  // Sparkline data: use actual daily revenue/spend from API
   const spendOverTime = data?.spend_over_time || []
-  
-  const getSparklinePoints = (type: 'orders' | 'aov' | 'customers' | 'roas' | 'profit' | 'refunds') => {
-    if (spendOverTime.length === 0) return []
 
-    return spendOverTime.map(d => {
-      const rev = d.revenue || 0
-      const spd = d.spend || 0
-      
-      switch (type) {
-        case 'roas':
-          return spd > 0 ? rev / spd : 0
-        case 'profit':
-          return rev - spd
-        case 'orders':
-        case 'aov':
-        case 'customers':
-        case 'refunds':
-        default:
-          return rev
-      }
-    })
-  }
+  // Sparklines só onde há série real: ROAS diário (dias com gasto) e
+  // receita − gasto por dia (aproximação rotulada no card de lucro).
+  const roasSparkline = spendOverTime
+    .filter(d => (d.spend || 0) > 0)
+    .map(d => (d.revenue || 0) / d.spend)
+  const profitApproxSparkline = spendOverTime.map(d => (d.revenue || 0) - (d.spend || 0))
 
   // Skeleton de página inteira só no carregamento inicial. Nas trocas de
   // filtro, mantém a tela (e o seletor aberto) e só atualiza os números.
@@ -274,8 +308,13 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Sync button */}
-      <div className="flex items-center justify-end">
+      {/* Sync button + freshness of cached Meta data */}
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <span className="text-[11px] font-semibold text-muted">
+          {data?.last_sync_at
+            ? `Dados até ${new Date(data.last_sync_at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`
+            : 'sem sincronização'}
+        </span>
         <button
           onClick={handleSyncAllActive}
           disabled={syncingAll}
@@ -285,6 +324,19 @@ export default function DashboardPage() {
           {syncingAll ? 'Sincronizando...' : 'Sincronizar'}
         </button>
       </div>
+      {syncMessage && (
+        <div className="rounded-xl border border-border bg-card px-4 py-2.5 text-xs font-semibold text-foreground">
+          {syncMessage}
+        </div>
+      )}
+      {error && data && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400">
+          <span>{error} Exibindo os dados anteriores.</span>
+          <button onClick={() => fetchData()} className="font-bold hover:underline">
+            Tentar novamente
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
@@ -309,18 +361,25 @@ export default function DashboardPage() {
           <div className="relative z-10 flex-1 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-muted uppercase tracking-wider">Receita Rastreada</span>
+                <span className="text-xs font-bold text-muted uppercase tracking-wider">Receita Rastreada (bruta)</span>
                 <span className="text-[11px] font-semibold text-muted bg-secondary px-2.5 py-0.5 rounded-full border border-border">
-                  Últimos {dateRange ? Math.round((new Date(dateRange.to).getTime() - new Date(dateRange.from).getTime()) / 86400000) : 7} dias
+                  {(() => {
+                    const days = Math.round((new Date(`${dateRange.to}T12:00:00Z`).getTime() - new Date(`${dateRange.from}T12:00:00Z`).getTime()) / 86400000) + 1
+                    return days === 1 ? 'Hoje' : `Últimos ${days} dias`
+                  })()}
                 </span>
               </div>
               <h2 className="text-3xl md:text-4xl font-black text-foreground tracking-tight mt-1 font-sans">
                 {currency(s.tracked_revenue)}
               </h2>
-              {s.tracked_orders > 0 && (
+              {(s.tracked_orders > 0 || s.whatsapp_orders > 0) && (
                 <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-2 flex items-center gap-1 bg-emerald-500/10 px-2.5 py-0.5 rounded-full w-fit">
                   <span>↗</span>
-                  <span>{s.tracked_orders} vendas via campanhas Meta Ads{!selectedCampaigns?.size && s.untracked_orders > 0 ? ' (inclui matching por pixel)' : ''}</span>
+                  <span>
+                    {s.attributed_orders} vendas via campanhas Meta Ads
+                    {s.whatsapp_orders > 0 && ` · ${s.whatsapp_orders} via WhatsApp (${currency(s.whatsapp_revenue)})`}
+                    {s.ctwa_orders > 0 && ` · ${s.ctwa_orders} de anúncio no WhatsApp incluídas no rastreado`}
+                  </span>
                 </p>
               )}
             </div>
@@ -335,11 +394,11 @@ export default function DashboardPage() {
               </div>
               <div>
                 <p className="text-xs font-bold text-muted">Ticket Médio</p>
-                <p className="text-base sm:text-lg font-black text-foreground mt-0.5">{currency(s.arpu)}</p>
+                <p className="text-base sm:text-lg font-black text-foreground mt-0.5">{s.ticket_medio === null ? '—' : currency(s.ticket_medio)}</p>
               </div>
               <div>
                 <p className="text-xs font-bold text-muted">ROAS</p>
-                <p className="text-base sm:text-lg font-black text-primary mt-0.5">{s.roas.toFixed(1)}x</p>
+                <p className="text-base sm:text-lg font-black text-primary mt-0.5">{formatRatio(s.roas)}</p>
               </div>
             </div>
           </div>
@@ -350,50 +409,42 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Modern 6 KPI Grid with Edge-to-Edge Sparklines */}
+      {/* KPI Grid: sparkline só onde há série real (ROAS e receita − gasto) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
         <KpiCard
           label="Não Rastreados"
           subtitle={selectedCampaigns && selectedCampaigns.size > 0 ? "Não atribuídas a esta campanha" : "Vendas orgânicas/diretas"}
           value={s.untracked_orders.toLocaleString('pt-BR')}
-          sparklineData={getSparklinePoints('orders')}
-          sparklineColor="#f97316"
         />
         <KpiCard
           label="Ticket Médio"
-          subtitle="Média por pedido"
-          value={currency(s.arpu)}
-          sparklineData={getSparklinePoints('aov')}
-          sparklineColor="#fb923c"
+          subtitle="Receita rastreada (bruta) por pedido"
+          value={s.ticket_medio === null ? '—' : currency(s.ticket_medio)}
         />
         <KpiCard
           label="Vendas Totais"
           subtitle="Receita bruta"
           value={currency(s.total_sales)}
-          sparklineData={getSparklinePoints('customers')}
-          sparklineColor="#ea580c"
         />
         <KpiCard
           label="ROAS"
           subtitle="Retorno sobre investimento"
-          value={`${s.roas.toFixed(2)}x`}
-          sparklineData={getSparklinePoints('roas')}
+          value={formatRatio(s.roas)}
+          sparklineData={roasSparkline}
           sparklineColor="#10b981"
         />
         <KpiCard
           label="Lucro Líquido"
-          subtitle="Após custos e impostos"
+          subtitle="Após custos e impostos · curva aprox.: receita − gasto/dia"
           value={currency(s.net_profit)}
           isPositive={s.net_profit >= 0}
-          sparklineData={getSparklinePoints('profit')}
+          sparklineData={profitApproxSparkline}
           sparklineColor="#059669"
         />
         <KpiCard
           label="Reembolsos"
-          subtitle="Valor devolvido"
+          subtitle="Valor devolvido (bruto)"
           value={currency(s.refunded_revenue)}
-          sparklineData={getSparklinePoints('refunds')}
-          sparklineColor="#f43f5e"
         />
       </div>
 
@@ -413,20 +464,26 @@ export default function DashboardPage() {
               pending: '#f59e0b',
               refunded: '#94a3b8',
               chargeback: '#f43f5e',
+              cancelled: '#64748b',
+              refused: '#e11d48',
+              failed: '#7c3aed',
             }
             const statusLabels: Record<string, string> = {
               paid: 'Pago',
               pending: 'Pendente',
               refunded: 'Reembolsado',
               chargeback: 'Chargeback',
+              cancelled: 'Cancelado',
+              refused: 'Recusado',
+              failed: 'Falhou',
             }
 
             const breakdown = data?.payment_breakdown || []
             const segments = breakdown
-              .filter(b => b.total > 0)
+              .filter(b => b.count > 0)
               .map(b => ({
                 status: b.status,
-                label: statusLabels[b.status] || b.status,
+                label: statusLabels[b.status] || 'Outro',
                 value: b.total,
                 count: b.count,
                 color: statusColors[b.status] || '#cbd5e1',
@@ -489,7 +546,7 @@ export default function DashboardPage() {
                 </div>
                 <div className="w-full flex flex-col space-y-1.5">
                   {segments.map((seg, i) => {
-                    const pct = totalCount > 0 ? ((seg.count / totalCount) * 100).toFixed(1) : '0'
+                    const pct = ((seg.value / total) * 100).toFixed(1)
                     return (
                       <div key={i} className="flex items-center justify-between gap-2 px-1">
                         <div className="flex items-center gap-1.5">
@@ -560,37 +617,51 @@ export default function DashboardPage() {
       </div>
 
       {/* Campaign Breakdown Table */}
-      {data?.campaigns && data.campaigns.length > 0 && (
-        <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
-          <h4 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h4>
+      <section className="bg-card rounded-2xl p-5 border border-border shadow-sm">
+        <h4 className="text-sm font-bold text-foreground mb-4">Desempenho por Campanha</h4>
+        {data?.campaigns && data.campaigns.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-border text-muted">
                   <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider">Campanha</th>
                   <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Investimento</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Cliques (todos)</th>
                   <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Impressões</th>
-                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CTR (todos)</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPC (todos)</th>
                   <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPM</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Pedidos</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">Receita</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">CPA</th>
+                  <th className="py-2 px-3 text-[10px] font-bold uppercase tracking-wider text-right">ROAS</th>
                 </tr>
               </thead>
               <tbody>
-                {data.campaigns.map((c: any) => (
+                {data.campaigns.map((c) => (
                   <tr key={c.campaign_id} className="border-b border-border/50 hover:bg-surface/50 transition-colors">
                     <td className="py-2.5 px-3 text-[11px] font-semibold text-foreground truncate max-w-[200px]">{c.campaign_name || c.campaign_id}</td>
                     <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.spend)}</td>
                     <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.clicks.toLocaleString('pt-BR')}</td>
                     <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.impressions.toLocaleString('pt-BR')}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{currency(c.cpc)}</td>
-                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{currency(c.cpm)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.ctr === null ? '—' : `${c.ctr.toFixed(2).replace('.', ',')}%`}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpc === null ? '—' : currency(c.cpc)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpm === null ? '—' : currency(c.cpm)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-foreground text-right">{c.orders.toLocaleString('pt-BR')}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-black text-foreground text-right">{currency(c.revenue)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{c.cpa === null ? '—' : currency(c.cpa)}</td>
+                    <td className="py-2.5 px-3 text-[11px] font-bold text-muted text-right">{formatRatio(c.roas)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        </section>
-      )}
+        ) : (
+          <p className="py-8 text-center text-[11px] text-muted">
+            Nenhuma campanha com dados no período. Sincronize as contas Meta Ads para ver o desempenho aqui.
+          </p>
+        )}
+      </section>
 
       {/* KPI Summary Footer Bar (Nexora Style) */}
       <div className="bg-card rounded-2xl p-4 sm:p-5 border border-border shadow-sm grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-center items-center">
@@ -604,19 +675,23 @@ export default function DashboardPage() {
         </div>
         <div>
           <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Ticket Médio</p>
-          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{currency(s.arpu)}</p>
+          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{s.ticket_medio === null ? '—' : currency(s.ticket_medio)}</p>
         </div>
         <div>
           <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Margem de Lucro</p>
-          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{s.profit_margin.toFixed(1)}%</p>
+          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{s.profit_margin === null ? '—' : `${s.profit_margin.toFixed(1).replace('.', ',')}%`}</p>
         </div>
         <div>
-          <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Campanhas Ativas</p>
-          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{campaigns.length}</p>
+          <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Campanhas Sincronizadas</p>
+          <p className="text-xs sm:text-sm font-black text-foreground mt-0.5">{data?.synced_campaigns ?? campaigns.length}</p>
         </div>
         <div>
           <p className="text-[10px] font-bold text-muted uppercase tracking-wider">Canal Principal</p>
-          <p className="text-xs sm:text-sm font-black text-primary mt-0.5">Meta Ads</p>
+          <p className="text-xs sm:text-sm font-black text-primary mt-0.5">
+            {s.attributed_revenue === 0 && s.whatsapp_revenue === 0
+              ? '—'
+              : s.whatsapp_revenue > s.attributed_revenue ? 'WhatsApp' : 'Meta Ads'}
+          </p>
         </div>
       </div>
     </div>
@@ -628,8 +703,8 @@ interface KpiCardProps {
   subtitle?: string
   value: string | number
   isPositive?: boolean
-  sparklineData: number[]
-  sparklineColor: string
+  sparklineData?: number[]
+  sparklineColor?: string
 }
 
 function KpiCard({ label, subtitle, value, isPositive, sparklineData, sparklineColor }: KpiCardProps) {
@@ -641,10 +716,12 @@ function KpiCard({ label, subtitle, value, isPositive, sparklineData, sparklineC
         <h3 className={`text-lg sm:text-xl font-black tracking-tight truncate mt-1 ${isPositive === false ? 'text-rose-600' : 'text-foreground'}`}>{value}</h3>
       </div>
 
-      {/* Animated sparkline */}
-      <div className="w-full shrink-0 -mx-4 -mb-4 overflow-hidden rounded-b-2xl">
-        <KpiSparkline data={sparklineData} color={sparklineColor} isPositive={isPositive} />
-      </div>
+      {/* Sparkline só com série real (≥2 pontos); sem dados, nada é desenhado */}
+      {sparklineData && sparklineData.length >= 2 && (
+        <div className="w-full shrink-0 -mx-4 -mb-4 overflow-hidden rounded-b-2xl">
+          <KpiSparkline data={sparklineData} color={sparklineColor || '#f97316'} isPositive={isPositive} />
+        </div>
+      )}
     </div>
   )
 }
@@ -653,10 +730,16 @@ const STATUS_CONFIG: Record<string, { bg: string; icon: LucideIcon; label: strin
   paid: { bg: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-500', icon: CheckCircle, label: 'Pago' },
   pending: { bg: 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-500', icon: Clock, label: 'Pendente' },
   refunded: { bg: 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-500', icon: Undo, label: 'Reembolsado' },
+  chargeback: { bg: 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-500', icon: AlertCircle, label: 'Chargeback' },
+  cancelled: { bg: 'bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-400', icon: XCircle, label: 'Cancelado' },
+  refused: { bg: 'bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-500', icon: Ban, label: 'Recusado' },
+  failed: { bg: 'bg-violet-100 text-violet-800 dark:bg-violet-500/15 dark:text-violet-400', icon: AlertTriangle, label: 'Falhou' },
 }
 
+const UNKNOWN_STATUS = { bg: 'bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-400', icon: HelpCircle, label: 'Outro' }
+
 function StatusBadge({ status }: { status: string }) {
-  const c = STATUS_CONFIG[status] || STATUS_CONFIG.pending
+  const c = STATUS_CONFIG[status] || UNKNOWN_STATUS
   const Icon = c.icon
   return (
     <span className={`inline-flex items-center gap-1 ${c.bg} text-[10px] font-bold px-2 py-0.5 rounded-full`}>

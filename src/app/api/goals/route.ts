@@ -31,16 +31,28 @@ export async function GET(_req: NextRequest) {
   }
 
   // Buscar total de vendas do usuário (via products.owner_id, como o dashboard faz)
-  // Usa amount (valor bruto) ao invés de net_value (líquido)
-  const { data: orders } = await supabase
-    .from('orders')
-    .select('amount, product:products!inner(owner_id)')
-    .eq('product.owner_id', user.id)
+  // Só pedidos PAGOS, valor bruto (amount), paginado (.range em loop) para
+  // não truncar no limite padrão de linhas do PostgREST.
+  const PAGE_SIZE = 1000
+  let totalSales = 0
+  for (let page = 0; ; page++) {
+    const { data: orders, error: ordersError } = await supabase
+      .from('orders')
+      .select('amount, product:products!inner(owner_id)')
+      .eq('product.owner_id', user.id)
+      .eq('status', 'paid')
+      .order('created_at', { ascending: true })
+      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1)
 
-  const totalSales = (orders || []).reduce((sum: number, order: any) => {
-    const amount = order.amount || 0
-    return sum + amount
-  }, 0)
+    if (ordersError) {
+      return NextResponse.json({ error: ordersError.message }, { status: 500 })
+    }
+    for (const order of orders || []) {
+      const amount = parseFloat(String(order.amount ?? ''))
+      totalSales += Number.isFinite(amount) ? amount : 0
+    }
+    if (!orders || orders.length < PAGE_SIZE) break
+  }
 
   // Mapear conquistas
   const achievementsMap = new Map(achievements?.map(a => [a.badge_type, a]) || [])

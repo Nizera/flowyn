@@ -49,13 +49,13 @@ interface RuleLog {
 }
 
 const METRICS = [
-  { value: 'roas', label: 'ROAS' },
+  { value: 'roas', label: 'ROAS (Meta)' },
   { value: 'spend', label: 'Gasto' },
-  { value: 'cpa', label: 'CPA' },
-  { value: 'ctr', label: 'CTR' },
-  { value: 'cpc', label: 'CPC' },
-  { value: 'conversions', label: 'Conversoes' },
-  { value: 'purchase_value', label: 'Valor de Vendas' },
+  { value: 'cpa', label: 'CPA (Meta)' },
+  { value: 'ctr', label: 'CTR (todos)' },
+  { value: 'cpc', label: 'CPC (todos)' },
+  { value: 'conversions', label: 'Compras (Meta)' },
+  { value: 'purchase_value', label: 'Valor compras (Meta)' },
   { value: 'impressions', label: 'Impressoes' },
   { value: 'cpm', label: 'CPM' },
 ]

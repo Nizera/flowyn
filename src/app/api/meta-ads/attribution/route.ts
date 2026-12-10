@@ -2,7 +2,25 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/utils/supabase/server'
 import { requireProPlan } from '@/lib/subscription'
 import { verifyOrigin } from '@/lib/csrf'
+import { matchTrackingToEntities, type AttributionEntities } from '@/lib/attribution-match'
+import {
+  allocateFixedCost,
+  cpcAll,
+  cpm as cpmRatio,
+  ctrAll,
+  isAggregatedInsightRow,
+  isWhatsAppTracking,
+  orderGross,
+  orderNet,
+  periodBoundsBr,
+  ratioOrNull,
+  roas as roasRatio,
+  toNumber,
+} from '@/lib/dashboard-metrics'
 
+// Receita exibida/ROAS é BRUTA (orders.amount, inclui bumps); líquida
+// (net_value) só entra no lucro. Razão sem denominador é null ("—" na UI).
+// Cliques são cliques (todos) da Meta.
 type CampaignAttribution = {
   campaign_id: string
   campaign_name: string
@@ -14,22 +32,28 @@ type CampaignAttribution = {
   total_leads: number
   total_landing_page_views: number
   total_initiate_checkout: number
-  avg_cpc: number
-  avg_cpm: number
-  avg_ctr: number
-  avg_cpv: number
-  avg_cpi: number
-  avg_cpa: number
+  avg_cpc: number | null
+  avg_cpm: number | null
+  avg_ctr: number | null
+  avg_cpv: number | null
+  avg_cpi: number | null
+  avg_cpa: number | null
   attributed_orders: number
+  /** Receita atribuída BRUTA. */
   attributed_revenue: number
+  attributed_net_revenue: number
   gross_profit: number
   total_fees: number
   total_taxes: number
   total_production_costs: number
   net_profit: number
-  roas: number
-  roi: number
+  roas: number | null
+  roi: number | null
 }
+
+type Bucket = { orders: number; gross_revenue: number; net_revenue: number }
+
+const emptyBucket = (): Bucket => ({ orders: 0, gross_revenue: 0, net_revenue: 0 })
 
 export async function POST(req: NextRequest) {
   const csrfError = verifyOrigin(req)
@@ -72,54 +96,104 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Account not found or unauthorized' }, { status: 404 })
     }
 
-    // 2. Fetch campaign-level ad insights for the period (NOT adset/ad to avoid double-counting)
-    const { data: insights, error: insightsError } = await supabase
+    // Paginação genérica: PostgREST corta em 1000 linhas por resposta.
+    async function fetchAll<T>(
+      build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+    ): Promise<T[]> {
+      const rows: T[] = []
+      const pageSize = 1000
+      for (let page = 0; ; page++) {
+        const { data, error } = await build(page * pageSize, page * pageSize + pageSize - 1)
+        if (error) throw new Error(error.message)
+        rows.push(...(data || []))
+        if (!data || data.length < pageSize) break
+      }
+      return rows
+    }
+
+    // 2. Entidades do usuário (todas as contas) para o matching unificado
+    // por IDs explícitos; campanhas sync_enabled=false desta conta ficam
+    // fora do gasto (consistente com o dashboard).
+    const [userCampaigns, userAdSets, userAds] = await Promise.all([
+      fetchAll<any>((from, to) => supabase
+        .from('campaigns')
+        .select('campaign_id, ad_account_id, name, sync_enabled')
+        .eq('user_id', user.id)
+        .order('campaign_id', { ascending: true })
+        .range(from, to)),
+      fetchAll<any>((from, to) => supabase
+        .from('ad_sets')
+        .select('ad_set_id, campaign_id, ad_account_id')
+        .eq('user_id', user.id)
+        .order('ad_set_id', { ascending: true })
+        .range(from, to)),
+      fetchAll<any>((from, to) => supabase
+        .from('ads')
+        .select('ad_id, ad_set_id, campaign_id, ad_account_id')
+        .eq('user_id', user.id)
+        .order('ad_id', { ascending: true })
+        .range(from, to)),
+    ])
+
+    const entities: AttributionEntities = {
+      campaigns: userCampaigns,
+      adSets: userAdSets,
+      ads: userAds,
+    }
+    const campaignNameById = new Map(userCampaigns.map(c => [c.campaign_id, c.name as string | null]))
+    const disabledCampaignIds = new Set(
+      userCampaigns
+        .filter(c => c.ad_account_id === ad_account_id && c.sync_enabled === false)
+        .map(c => c.campaign_id)
+    )
+
+    // 3. Insights nível campanha, só linhas agregadas (breakdowns somados
+    // junto multiplicariam o gasto), sem campanhas desativadas no sync.
+    const rawInsights = await fetchAll<any>((from, to) => supabase
       .from('ad_insights_cache')
       .select('*')
       .eq('ad_account_id', ad_account_id)
       .eq('insight_level', 'campaign')
       .gte('date', start_date)
       .lte('date', end_date)
+      .order('date', { ascending: true })
+      .range(from, to))
+    const insights = rawInsights.filter(
+      row => isAggregatedInsightRow(row) && !disabledCampaignIds.has(row.campaign_id)
+    )
 
-    if (insightsError) {
-      console.error('[Attribution] Insights error:', insightsError)
-      return NextResponse.json({ error: 'Failed to fetch insights' }, { status: 500 })
-    }
-
-    // 2. Fetch cost configurations
+    // 4. Cost configurations
     const { data: costConfig } = await supabase
       .from('cost_configurations')
       .select('*')
       .eq('user_id', user.id)
       .single()
 
-    const taxPercentage = costConfig?.tax_percentage || 0
+    const taxPercentage = toNumber(costConfig?.tax_percentage)
     const productCosts = costConfig?.product_costs || []
 
-    // 3. Fetch orders with tracking_params that have utm_campaign (only user's orders)
-    const { data: orders, error: ordersError } = await supabase
+    // 5. Pedidos pagos do período em America/Sao_Paulo (paginado).
+    const { startTs, endTs } = periodBoundsBr(start_date, end_date)
+    const orders = await fetchAll<any>((from, to) => supabase
       .from('orders')
-      .select('*, product:products!inner(owner_id)')
+      .select('id, amount, net_value, product_id, tracking_params, created_at, product:products!inner(owner_id)')
       .eq('status', 'paid')
       .eq('product.owner_id', user.id)
-      .gte('created_at', start_date)
-      .lte('created_at', end_date + 'T23:59:59')
+      .gte('created_at', startTs)
+      .lte('created_at', endTs)
+      .order('created_at', { ascending: true })
+      .range(from, to))
 
-    if (ordersError) {
-      console.error('[Attribution] Orders error:', ordersError)
-      return NextResponse.json({ error: 'Failed to fetch orders' }, { status: 500 })
-    }
-
-    // 4. Build campaign attribution map
+    // 6. Mapa de campanhas a partir dos insights
     const campaignMap: Record<string, CampaignAttribution> = {}
+    const campaignProductIds: Record<string, Set<string>> = {}
 
-    // Initialize with insights data
-    for (const insight of insights || []) {
-      if (!campaignMap[insight.campaign_id]) {
-        campaignMap[insight.campaign_id] = {
-          campaign_id: insight.campaign_id,
-          campaign_name: insight.campaign_name,
-          ad_account_id: insight.ad_account_id,
+    function ensureCampaign(campaignId: string, fallbackName?: string | null): CampaignAttribution {
+      if (!campaignMap[campaignId]) {
+        campaignMap[campaignId] = {
+          campaign_id: campaignId,
+          campaign_name: campaignNameById.get(campaignId) || fallbackName || campaignId,
+          ad_account_id,
           total_spend: 0,
           total_clicks: 0,
           total_impressions: 0,
@@ -127,186 +201,152 @@ export async function POST(req: NextRequest) {
           total_leads: 0,
           total_landing_page_views: 0,
           total_initiate_checkout: 0,
-          avg_cpc: 0,
-          avg_cpm: 0,
-          avg_ctr: 0,
-          avg_cpv: 0,
-          avg_cpi: 0,
-          avg_cpa: 0,
+          avg_cpc: null,
+          avg_cpm: null,
+          avg_ctr: null,
+          avg_cpv: null,
+          avg_cpi: null,
+          avg_cpa: null,
           attributed_orders: 0,
           attributed_revenue: 0,
+          attributed_net_revenue: 0,
           gross_profit: 0,
           total_fees: 0,
           total_taxes: 0,
           total_production_costs: 0,
           net_profit: 0,
-          roas: 0,
-          roi: 0,
+          roas: null,
+          roi: null,
         }
+        campaignProductIds[campaignId] = new Set()
       }
-
-      const campaign = campaignMap[insight.campaign_id]
-      campaign.total_spend += parseFloat(insight.spend) || 0
-      campaign.total_clicks += insight.clicks || 0
-      campaign.total_impressions += insight.impressions || 0
-      campaign.total_reach += insight.reach || 0
-      campaign.total_leads += insight.leads || 0
-      campaign.total_landing_page_views += insight.landing_page_views || 0
-      campaign.total_initiate_checkout += insight.initiate_checkout || 0
+      return campaignMap[campaignId]
     }
 
-    // CORREÇÃO W7 (auditoria tracking): o matching por nome era O(n×m) — para cada
-    // order fazíamos um scan linear em campaignMap. Agora pré-construímos um lookup
-    // Map<nameLowercase, campaignId> uma única vez. Fica O(n+m).
-    const campaignNameLookup = new Map<string, string>()
-    for (const [campaignId, campaign] of Object.entries(campaignMap)) {
-      if (campaign.campaign_name) {
-        campaignNameLookup.set(campaign.campaign_name.toLowerCase(), campaignId)
-      }
+    for (const insight of insights) {
+      const campaign = ensureCampaign(insight.campaign_id, insight.campaign_name)
+      campaign.total_spend += toNumber(insight.spend)
+      campaign.total_clicks += toNumber(insight.clicks)
+      campaign.total_impressions += toNumber(insight.impressions)
+      campaign.total_reach += toNumber(insight.reach)
+      campaign.total_leads += toNumber(insight.leads)
+      campaign.total_landing_page_views += toNumber(insight.landing_page_views)
+      campaign.total_initiate_checkout += toNumber(insight.initiate_checkout)
     }
 
-    // 5. Attribute orders to campaigns based on multi-field matching
-    for (const order of orders || []) {
+    // 7. Atribuição dos pedidos: matching unificado (IDs explícitos >
+    // utm_campaign ID/nome > src). WhatsApp vai para bucket próprio;
+    // pedido sem match nesta conta (inclui match em outra conta ou em
+    // campanha sync_enabled=false) vai para "Não atribuído" — receita
+    // nunca some nem infla ROAS de campanha sem gasto.
+    const unattributed = emptyBucket()
+    const whatsapp = emptyBucket()
+
+    for (const order of orders) {
+      const gross = orderGross(order)
+      const net = orderNet(order)
       const trackingParams = order.tracking_params as Record<string, string> | null
-      if (!trackingParams) continue
 
-      const utmCampaign = trackingParams.utm_campaign
-      const utmSource = trackingParams.utm_source
-      const utmMedium = trackingParams.utm_medium
-      const src = trackingParams.src
-      const fbclid = trackingParams.fbclid
-
-      // Try to match by campaign ID first, then by name via pre-built lookup
-      let matchedCampaignId: string | null = null
-
-      if (utmCampaign) {
-        if (campaignMap[utmCampaign]) {
-          matchedCampaignId = utmCampaign
-        } else {
-          matchedCampaignId = campaignNameLookup.get(utmCampaign.toLowerCase()) ?? null
-        }
+      if (isWhatsAppTracking(trackingParams)) {
+        whatsapp.orders += 1
+        whatsapp.gross_revenue += gross
+        whatsapp.net_revenue += net
+        continue
       }
 
-      // Fallback: match por src (custom param do produtor)
-      if (!matchedCampaignId && src) {
-        matchedCampaignId = campaignNameLookup.get(src.toLowerCase()) ?? null
+      const match = matchTrackingToEntities(trackingParams, entities)
+      if (
+        !match ||
+        match.adAccountId !== ad_account_id ||
+        disabledCampaignIds.has(match.campaignId)
+      ) {
+        unattributed.orders += 1
+        unattributed.gross_revenue += gross
+        unattributed.net_revenue += net
+        continue
       }
 
-      // Fallback: match por utm_source + utm_medium como composite key
-      // (ex: "facebook" + "cpc" pode indicar uma campanha orgânica/paga)
-      if (!matchedCampaignId && utmSource && utmMedium) {
-        const compositeKey = `${utmSource}_${utmMedium}`
-        matchedCampaignId = campaignNameLookup.get(compositeKey.toLowerCase()) ?? null
-      }
-
-      if (matchedCampaignId && campaignMap[matchedCampaignId]) {
-        const campaign = campaignMap[matchedCampaignId]
-        campaign.attributed_orders += 1
-        campaign.attributed_revenue += parseFloat(order.net_value ?? order.amount) || 0
-      }
+      const campaign = ensureCampaign(match.campaignId)
+      campaign.attributed_orders += 1
+      campaign.attributed_revenue += gross
+      campaign.attributed_net_revenue += net
+      if (order.product_id) campaignProductIds[match.campaignId].add(order.product_id)
     }
 
-    // 6. Calculate financial metrics
-    // CORREÇÃO W8 (auditoria tracking): production cost era aplicado flat a TODAS as
-    // campanhas — somava todos os custos em cost_configurations.product_costs e
-    // atribuía o mesmo total a cada campaign. Agora tentamos casar product_costs por
-    // product_id (se existir) para dividir o custo corretamente; se não houver
-    // product_id no cost entry, fallback para soma flat legacy.
+    // 8. Custos: entradas com product_id são custo do produto vendido na
+    // campanha; entradas sem product_id são custo fixo do período,
+    // aplicado uma vez no total e rateado por pedidos entre campanhas
+    // (campanha sem pedidos não recebe custo fixo).
     const productCostMap = new Map<string, number>()
-    for (const item of (productCosts || [])) {
+    let fixedCostTotal = 0
+    for (const item of productCosts) {
       const pid = (item as any).product_id as string | undefined
-      const cost = parseFloat(item.cost) || 0
-      if (pid) {
-        productCostMap.set(pid, (productCostMap.get(pid) || 0) + cost)
-      }
+      const cost = toNumber((item as any).cost)
+      if (pid) productCostMap.set(pid, (productCostMap.get(pid) || 0) + cost)
+      else fixedCostTotal += cost
     }
-    const fallbackTotalProductionCost = (productCosts || [])
-      .filter((item: any) => !item.product_id)
-      .reduce((sum: number, item: any) => sum + (parseFloat(item.cost) || 0), 0)
 
-    for (const campaign of Object.values(campaignMap)) {
-      // Per-campaign production cost: sum cost of each attributed product (by product_id)
-      // — se não conseguirmos casar product_id, distribuímos o fallback proporcionalmente
-      // ao número de orders atribuídos a esta campaign.
-      const attributedProductIds = ((orders as any[]) || [])
-        .filter(o => {
-          const tp = o.tracking_params as Record<string, string> | null
-          if (!tp) return false
-          // Match por utm_campaign
-          if (tp.utm_campaign) {
-            if (tp.utm_campaign === campaign.campaign_id) return true
-            if (campaignNameLookup.get(String(tp.utm_campaign).toLowerCase()) === campaign.campaign_id) return true
-          }
-          // Match por src
-          if (tp.src && campaignNameLookup.get(tp.src.toLowerCase()) === campaign.campaign_id) return true
-          return false
-        })
-        .map(o => o.product_id)
-        .filter(Boolean)
-      const uniqueProductIds = new Set(attributedProductIds)
-      let campaignProductionCost = 0
-      for (const pid of uniqueProductIds) {
-        campaignProductionCost += productCostMap.get(pid) || 0
-      }
-      if (uniqueProductIds.size === 0) {
-        // Sem product_id em nenhum order atribuído — fallback flat
-        campaignProductionCost = fallbackTotalProductionCost
-      }
+    const campaigns = Object.values(campaignMap)
+    const totalAttributedOrders = campaigns.reduce((sum, c) => sum + c.attributed_orders, 0)
+    let allocatedFixedCost = 0
 
-      // Calculate taxes
+    for (const campaign of campaigns) {
+      let productionCost = 0
+      for (const pid of campaignProductIds[campaign.campaign_id]) {
+        productionCost += productCostMap.get(pid) || 0
+      }
+      const fixedShare = allocateFixedCost(
+        fixedCostTotal,
+        campaign.attributed_orders,
+        totalAttributedOrders
+      )
+      allocatedFixedCost += fixedShare
+      productionCost += fixedShare
+
+      // Imposto sobre a receita BRUTA atribuída.
       campaign.total_taxes = campaign.attributed_revenue * (taxPercentage / 100)
       campaign.total_fees = 0
-      campaign.total_production_costs = campaignProductionCost
+      campaign.total_production_costs = productionCost
 
-      // Calculate profits
       campaign.gross_profit = campaign.attributed_revenue - campaign.total_spend
-      campaign.net_profit = campaign.attributed_revenue 
-        - campaign.total_spend 
-        - campaign.total_taxes 
+      // Lucro usa receita LÍQUIDA.
+      campaign.net_profit = campaign.attributed_net_revenue
+        - campaign.total_spend
+        - campaign.total_taxes
         - campaign.total_production_costs
 
-      // Calculate ROAS and ROI
-      campaign.roas = campaign.total_spend > 0 
-        ? campaign.attributed_revenue / campaign.total_spend 
-        : 0
-      campaign.roi = campaign.total_spend > 0 
-        ? (campaign.net_profit / campaign.total_spend) * 100 
-        : 0
+      campaign.roas = roasRatio(campaign.attributed_revenue, campaign.total_spend)
+      const roiRatio = ratioOrNull(campaign.net_profit, campaign.total_spend)
+      campaign.roi = roiRatio === null ? null : roiRatio * 100
 
-      // Calculate averages
-      campaign.avg_cpc = campaign.total_clicks > 0 
-        ? campaign.total_spend / campaign.total_clicks 
-        : 0
-      campaign.avg_cpm = campaign.total_impressions > 0 
-        ? (campaign.total_spend / campaign.total_impressions) * 1000 
-        : 0
-      campaign.avg_ctr = campaign.total_impressions > 0 
-        ? (campaign.total_clicks / campaign.total_impressions) * 100 
-        : 0
-      campaign.avg_cpv = campaign.total_landing_page_views > 0 
-        ? campaign.total_spend / campaign.total_landing_page_views 
-        : 0
-      campaign.avg_cpi = campaign.total_initiate_checkout > 0 
-        ? campaign.total_spend / campaign.total_initiate_checkout 
-        : 0
-      campaign.avg_cpa = campaign.attributed_orders > 0 
-        ? campaign.total_spend / campaign.attributed_orders 
-        : 0
+      campaign.avg_cpc = cpcAll(campaign.total_spend, campaign.total_clicks)
+      campaign.avg_cpm = cpmRatio(campaign.total_spend, campaign.total_impressions)
+      campaign.avg_ctr = ctrAll(campaign.total_clicks, campaign.total_impressions)
+      campaign.avg_cpv = ratioOrNull(campaign.total_spend, campaign.total_landing_page_views)
+      campaign.avg_cpi = ratioOrNull(campaign.total_spend, campaign.total_initiate_checkout)
+      campaign.avg_cpa = ratioOrNull(campaign.total_spend, campaign.attributed_orders)
     }
 
-    return NextResponse.json({ 
-      campaigns: Object.values(campaignMap),
+    const totalSpend = campaigns.reduce((sum, c) => sum + c.total_spend, 0)
+    const totalRevenue = campaigns.reduce((sum, c) => sum + c.attributed_revenue, 0)
+    // Custo fixo entra uma vez no total mesmo sem pedidos atribuídos para
+    // ratear (nesse caso allocatedFixedCost = 0 e o restante é deduzido aqui).
+    const totalNetProfit = campaigns.reduce((sum, c) => sum + c.net_profit, 0)
+      - (fixedCostTotal - allocatedFixedCost)
+
+    return NextResponse.json({
+      campaigns,
+      unattributed,
+      whatsapp,
       period: { start_date, end_date },
       summary: {
-        total_spend: Object.values(campaignMap).reduce((sum, c) => sum + c.total_spend, 0),
-        total_revenue: Object.values(campaignMap).reduce((sum, c) => sum + c.attributed_revenue, 0),
-        total_net_profit: Object.values(campaignMap).reduce((sum, c) => sum + c.net_profit, 0),
-        total_orders: Object.values(campaignMap).reduce((sum, c) => sum + c.attributed_orders, 0),
-        overall_roas: Object.values(campaignMap).reduce((sum, c) => sum + c.total_spend, 0) > 0
-          ? Object.values(campaignMap).reduce((sum, c) => sum + c.attributed_revenue, 0) / 
-            Object.values(campaignMap).reduce((sum, c) => sum + c.total_spend, 0)
-          : 0,
-      }
+        total_spend: totalSpend,
+        /** Receita atribuída BRUTA (só campanhas; buckets à parte). */
+        total_revenue: totalRevenue,
+        total_net_profit: totalNetProfit,
+        total_orders: totalAttributedOrders,
+        overall_roas: roasRatio(totalRevenue, totalSpend),
+      },
     })
   } catch (error) {
     console.error('[Attribution] Error:', error)

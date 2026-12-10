@@ -55,12 +55,25 @@ export default function AdsAccountsPage() {
   const [campaigns, setCampaigns] = useState<Record<string, Campaign[]>>({})
   const [loadingCampaigns, setLoadingCampaigns] = useState<string | null>(null)
   const [togglingCampaign, setTogglingCampaign] = useState<string | null>(null)
+  const [accountsError, setAccountsError] = useState<string | null>(null)
+  const [campaignErrors, setCampaignErrors] = useState<Record<string, string>>({})
 
   const fetchAccounts = useCallback(async () => {
-    const res = await fetch('/api/meta-ads/campaigns?action=accounts')
-    const data = await res.json()
-    setAccounts(data.accounts || [])
-    setLoading(false)
+    setLoading(true)
+    setAccountsError(null)
+    try {
+      const res = await fetch('/api/meta-ads/campaigns?action=accounts')
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        throw new Error(data.error || `Erro ${res.status} ao carregar contas`)
+      }
+      setAccounts(data.accounts || [])
+    } catch (err) {
+      // Erro não vira lista vazia nem trava o loading.
+      setAccountsError(err instanceof Error ? err.message : 'Erro ao carregar contas')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
   useEffect(() => {
@@ -71,6 +84,32 @@ export default function AdsAccountsPage() {
     const params = new URLSearchParams(window.location.search)
     if (params.get('success') === 'connected') {
       window.history.replaceState({}, '', '/dashboard/ads')
+    }
+  }, [])
+
+  // Gasto/cliques (todos)/compras (Meta) das campanhas: últimos 30 dias
+  // (período definido na rota /campaigns/list e rotulado na tela).
+  const loadCampaigns = useCallback(async (accountId: string) => {
+    setLoadingCampaigns(accountId)
+    setCampaignErrors(prev => {
+      const next = { ...prev }
+      delete next[accountId]
+      return next
+    })
+    try {
+      const res = await fetch(`/api/meta-ads/campaigns/list?ad_account_id=${accountId}`)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || data.error) {
+        throw new Error(data.error || `Erro ${res.status} ao carregar campanhas`)
+      }
+      setCampaigns(prev => ({ ...prev, [accountId]: data.campaigns || [] }))
+    } catch (err) {
+      setCampaignErrors(prev => ({
+        ...prev,
+        [accountId]: err instanceof Error ? err.message : 'Erro ao carregar campanhas',
+      }))
+    } finally {
+      setLoadingCampaigns(null)
     }
   }, [])
 
@@ -111,16 +150,7 @@ export default function AdsAccountsPage() {
             delete next[accountId]
             return next
           })
-          setLoadingCampaigns(accountId)
-          try {
-            const listRes = await fetch(`/api/meta-ads/campaigns/list?ad_account_id=${accountId}`)
-            if (listRes.ok) {
-              const data = await listRes.json()
-              setCampaigns(prev => ({ ...prev, [accountId]: data.campaigns || [] }))
-            }
-          } finally {
-            setLoadingCampaigns(null)
-          }
+          await loadCampaigns(accountId)
         }
       } else {
         setSyncStatus(prev => ({ ...prev, [accountId]: 'error' }))
@@ -162,16 +192,7 @@ export default function AdsAccountsPage() {
     }
     setExpandedAccount(accountId)
     if (!campaigns[accountId]) {
-      setLoadingCampaigns(accountId)
-      try {
-        const res = await fetch(`/api/meta-ads/campaigns/list?ad_account_id=${accountId}`)
-        if (res.ok) {
-          const data = await res.json()
-          setCampaigns(prev => ({ ...prev, [accountId]: data.campaigns || [] }))
-        }
-      } finally {
-        setLoadingCampaigns(null)
-      }
+      await loadCampaigns(accountId)
     }
   }
 
@@ -280,6 +301,18 @@ export default function AdsAccountsPage() {
               Carregando contas...
             </div>
           </div>
+        ) : accountsError ? (
+          <div className="flex flex-col items-center justify-center py-20 text-muted">
+            <p className="text-sm font-semibold text-red-600">Erro ao carregar contas</p>
+            <p className="mt-1 text-xs">{accountsError}</p>
+            <button
+              type="button"
+              onClick={fetchAccounts}
+              className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+            >
+              Tentar novamente
+            </button>
+          </div>
         ) : accounts.length === 0 ? (
           <EmptyState onConnect={() => setShowConnectModal(true)} />
         ) : (
@@ -307,6 +340,8 @@ export default function AdsAccountsPage() {
                         onExpand={toggleExpand}
                         campaigns={campaigns[acc.ad_account_id] || null}
                         loadingCampaigns={loadingCampaigns === acc.ad_account_id}
+                  campaignsError={campaignErrors[acc.ad_account_id] || null}
+                  onRetryCampaigns={loadCampaigns}
                         togglingCampaign={togglingCampaign}
                         onToggleCampaign={handleToggleCampaign}
                         syncStatus={syncStatus}
@@ -331,6 +366,8 @@ export default function AdsAccountsPage() {
                   onExpand={toggleExpand}
                   campaigns={campaigns[acc.ad_account_id] || null}
                   loadingCampaigns={loadingCampaigns === acc.ad_account_id}
+                  campaignsError={campaignErrors[acc.ad_account_id] || null}
+                  onRetryCampaigns={loadCampaigns}
                   togglingCampaign={togglingCampaign}
                   onToggleCampaign={handleToggleCampaign}
                   syncStatus={syncStatus}
@@ -350,7 +387,7 @@ export default function AdsAccountsPage() {
 }
 
 function CampaignRowDesktop({
-  acc, expanded, onExpand, campaigns, loadingCampaigns, togglingCampaign,
+  acc, expanded, onExpand, campaigns, loadingCampaigns, campaignsError, onRetryCampaigns, togglingCampaign,
   onToggleCampaign, syncStatus, syncingAccount, onSync, onToggleSync,
   onDisconnect, disconnecting,
 }: {
@@ -359,6 +396,8 @@ function CampaignRowDesktop({
   onExpand: (id: string) => void
   campaigns: Campaign[] | null
   loadingCampaigns: boolean
+  campaignsError: string | null
+  onRetryCampaigns: (id: string) => void
   togglingCampaign: string | null
   onToggleCampaign: (id: string, adAccountId: string, enabled: boolean) => void
   syncStatus: SyncStatusMap
@@ -479,6 +518,14 @@ function CampaignRowDesktop({
                 </svg>
                 Carregando campanhas...
               </div>
+            ) : campaignsError ? (
+              <div className="flex items-center gap-3 py-4 text-sm">
+                <span className="text-red-600">Erro ao carregar campanhas: {campaignsError}</span>
+                <button type="button" onClick={() => onRetryCampaigns(acc.ad_account_id)}
+                  className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-semibold text-white hover:bg-blue-700">
+                  Tentar novamente
+                </button>
+              </div>
             ) : !campaigns || campaigns.length === 0 ? (
               <div className="py-4 text-sm text-muted">Nenhuma campanha encontrada nesta conta.</div>
             ) : (
@@ -487,6 +534,7 @@ function CampaignRowDesktop({
                   <span className="text-xs font-semibold uppercase text-muted">{campaigns.length} campanha{campaigns.length !== 1 ? 's' : ''}</span>
                   <span className="text-xs text-muted">
                     {campaigns.filter(c => c.sync_enabled).length} sincronizando
+                    {' · '}gasto/cliques (todos)/compras (Meta) dos últimos 30 dias
                   </span>
                 </div>
                 <div className="space-y-1">
@@ -526,10 +574,10 @@ function CampaignRowDesktop({
                           <span>Gasto: <strong className="text-foreground">R$ {c.stats.spend.toFixed(2)}</strong></span>
                         )}
                         {c.stats.clicks > 0 && (
-                          <span>{c.stats.clicks.toLocaleString()} cliques</span>
+                          <span>{c.stats.clicks.toLocaleString()} cliques (todos)</span>
                         )}
                         {c.stats.conversions > 0 && (
-                          <span className="text-emerald-600">{c.stats.conversions} conversoes</span>
+                          <span className="text-emerald-600">{c.stats.conversions} compras (Meta)</span>
                         )}
                       </div>
                     </div>
@@ -565,7 +613,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function CampaignCardMobile({
-  acc, expanded, onExpand, campaigns, loadingCampaigns, togglingCampaign,
+  acc, expanded, onExpand, campaigns, loadingCampaigns, campaignsError, onRetryCampaigns, togglingCampaign,
   onToggleCampaign, syncStatus, syncingAccount, onSync, onToggleSync,
   onDisconnect, disconnecting,
 }: {
@@ -574,6 +622,8 @@ function CampaignCardMobile({
   onExpand: (id: string) => void
   campaigns: Campaign[] | null
   loadingCampaigns: boolean
+  campaignsError: string | null
+  onRetryCampaigns: (id: string) => void
   togglingCampaign: string | null
   onToggleCampaign: (id: string, adAccountId: string, enabled: boolean) => void
   syncStatus: SyncStatusMap
@@ -679,13 +729,21 @@ function CampaignCardMobile({
               </svg>
               Carregando...
             </div>
+          ) : campaignsError ? (
+            <div className="py-2 text-xs">
+              <p className="text-red-600">Erro ao carregar campanhas: {campaignsError}</p>
+              <button type="button" onClick={() => onRetryCampaigns(acc.ad_account_id)}
+                className="mt-2 rounded-lg bg-blue-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700">
+                Tentar novamente
+              </button>
+            </div>
           ) : !campaigns || campaigns.length === 0 ? (
             <p className="py-2 text-xs text-muted">Nenhuma campanha encontrada.</p>
           ) : (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase text-muted">{campaigns.length} campanha{campaigns.length !== 1 ? 's' : ''}</span>
-                <span className="text-[11px] text-muted">{campaigns.filter(c => c.sync_enabled).length} sincronizando</span>
+                <span className="text-[11px] text-muted">{campaigns.filter(c => c.sync_enabled).length} sincronizando · últimos 30 dias</span>
               </div>
               {campaigns.map(c => (
                 <div key={c.campaign_id} className={`rounded-lg border border-border bg-card p-2.5 ${c.sync_enabled ? '' : 'opacity-60'}`}>
@@ -719,8 +777,8 @@ function CampaignCardMobile({
                       {(c.stats.spend > 0 || c.stats.clicks > 0 || c.stats.conversions > 0) && (
                         <div className="mt-1.5 flex flex-wrap gap-x-3 text-[10px] text-muted">
                           {c.stats.spend > 0 && <span>R$ {c.stats.spend.toFixed(2)}</span>}
-                          {c.stats.clicks > 0 && <span>{c.stats.clicks.toLocaleString()} cliques</span>}
-                          {c.stats.conversions > 0 && <span className="text-emerald-600">{c.stats.conversions} conv</span>}
+                          {c.stats.clicks > 0 && <span>{c.stats.clicks.toLocaleString()} cliques (todos)</span>}
+                          {c.stats.conversions > 0 && <span className="text-emerald-600">{c.stats.conversions} compras (Meta)</span>}
                         </div>
                       )}
                     </div>

@@ -22,17 +22,23 @@ export async function GET() {
     .select('api_key, wallet_id')
     .eq('user_id', user.id)
     .eq('provider', 'asaas')
-    .single()
+    .maybeSingle()
 
-  if (error || !account?.api_key) {
-    return NextResponse.json({ available: 0, pending: 0, currency: 'BRL', connected: false })
+  if (error) {
+    console.error('[Asaas Balance] Failed to load payment account')
+    return NextResponse.json({ error: 'Erro ao consultar saldo Asaas' }, { status: 500 })
+  }
+
+  // Sem conta conectada nao e saldo zero: available null + connected false.
+  // (Nao ha saldo pendente: a Asaas nao expoe esse valor aqui.)
+  if (!account?.api_key) {
+    return NextResponse.json({ available: null, currency: 'BRL', connected: false })
   }
 
   try {
     const balance = await retrieveBalance(decryptApiKey(account.api_key))
     return NextResponse.json({
       available: Number(balance.balance || 0),
-      pending: 0,
       currency: 'BRL',
       connected: true,
     })
