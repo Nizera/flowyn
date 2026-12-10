@@ -2,6 +2,7 @@ import { after, NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { getClientIp } from '@/lib/client-ip'
 import { sendCapiEvent } from '@/lib/meta-capi'
+import { sanitizeTrackingParams } from '@/lib/tracking-params'
 
 // Tracking cross-domain: recebe page_view / view_content da landing externa do
 // produtor via tracker.js (snippet JS). O snippet carrega
@@ -90,15 +91,8 @@ export async function POST(req: NextRequest) {
     const capiEventName = CAPI_EVENT_MAP[event_name] as 'PageView' | 'ViewContent' | 'InitiateCheckout'
     const finalEventId = event_id || `${event_name}_${crypto.randomUUID()}`
 
-    const trackingParams: Record<string, string> = {}
-    if (utm?.utm_source) trackingParams.utm_source = utm.utm_source
-    if (utm?.utm_medium) trackingParams.utm_medium = utm.utm_medium
-    if (utm?.utm_campaign) trackingParams.utm_campaign = utm.utm_campaign
-    if (utm?.utm_content) trackingParams.utm_content = utm.utm_content
-    if (utm?.utm_term) trackingParams.utm_term = utm.utm_term
-    if (fbclid) trackingParams.fbclid = fbclid
-    if (fbp) trackingParams._fbp = fbp
-    if (fbc) trackingParams._fbc = fbc
+    const trackingParams: Record<string, string> =
+      sanitizeTrackingParams({ ...(utm ?? {}), fbclid, ttclid, gclid, _fbp: fbp, _fbc: fbc }) ?? {}
 
     after(() => sendCapiEvent({
       eventId: finalEventId,

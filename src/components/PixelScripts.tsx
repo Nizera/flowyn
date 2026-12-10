@@ -74,14 +74,14 @@ export function PixelScripts({ pixels, planId, productId, value }: Props) {
         pageViewParams.value = value
         pageViewParams.currency = 'BRL'
       }
-      window.fbq!('track', 'PageView', pageViewParams, { eventID: pageViewId })
+      window.fbq!('trackSingle', p.pixel_id, 'PageView', pageViewParams, { eventID: pageViewId })
 
       // Lê tracking params de URL/cookies para attribuição no funnel
       const urlParams = new URLSearchParams(window.location.search)
       const trackingParams: Record<string, string> = {}
       const knownKeys = [
         'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
-        'src', 'sck', 'gclid', 'fbclid', 'ttclid',
+        'src', 'sck', 'gclid', 'fbclid', 'ttclid', 'campaign_id', 'adset_id', 'ad_id',
         // Identidade repassada pela landing externa na URL do checkout
         '_fbp', '_fbc', '_fl_uid',
       ]

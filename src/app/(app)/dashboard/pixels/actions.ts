@@ -2,7 +2,29 @@
 
 import { createClient } from '@/utils/supabase/server'
 import { revalidatePath } from 'next/cache'
-import { encryptApiKey } from '@/lib/encryption'
+import { encryptApiKey, decryptApiKey } from '@/lib/encryption'
+import { GRAPH_API } from '@/lib/meta-graph-api'
+
+
+// Valida token CAPI contra a Graph API antes de salvar. Erro OAuth
+// definitivo bloqueia; falha de rede não impede salvar (avisa no log).
+async function validateMetaPixelToken(pixelId: string, token: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${GRAPH_API}/${pixelId}?fields=id`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (res.ok) return null
+    const body = await res.json().catch(() => null)
+    const code = body?.error?.code
+    if (code === 190 || code === 200 || code === 10 || res.status === 400 || res.status === 403) {
+      return 'Token CAPI inválido ou sem permissão para este pixel. Confira no Gerenciador de Eventos.'
+    }
+    return null
+  } catch {
+    return null
+  }
+}
 
 export async function createPixel(formData: FormData) {
   const supabase = await createClient()
@@ -27,23 +49,41 @@ export async function createPixel(formData: FormData) {
     return { error: `Formato de Pixel ID inválido para ${platform}` }
   }
 
+  if (platform === 'meta' && capi_access_token) {
+    const validationError = await validateMetaPixelToken(pixel_id, capi_access_token)
+    if (validationError) return { error: validationError }
+  }
+
+  // Dedup: mesmo pixel_id+plataforma do usuário retorna o existente.
+  const { data: existing } = await supabase
+    .from('pixels')
+    .select('id, pixel_id, public_token')
+    .eq('user_id', user.id)
+    .eq('platform', platform)
+  const duplicate = (existing ?? []).find((row) => {
+    try { return decryptApiKey(row.pixel_id) === pixel_id } catch { return false }
+  })
+  if (duplicate) {
+    return { success: true, id: duplicate.id, public_token: duplicate.public_token, duplicated: true }
+  }
+
   // CAPI token só faz sentido para Meta. Defensive: clear se plataforma != meta.
   const encryptedCapiToken = (platform === 'meta' && capi_access_token)
     ? encryptApiKey(capi_access_token)
     : null
 
-  const { error } = await supabase.from('pixels').insert({
+  const { data: inserted, error } = await supabase.from('pixels').insert({
     user_id: user.id,
     name,
     platform,
     pixel_id: encryptApiKey(pixel_id),
     capi_access_token: encryptedCapiToken,
     is_active: true,
-  })
+  }).select('id, public_token').single()
 
   if (error) return { error: error.message }
   revalidatePath('/dashboard/pixels')
-  return { success: true }
+  return { success: true, id: inserted?.id, public_token: inserted?.public_token }
 }
 
 export async function togglePixel(pixelId: string, isActive: boolean) {
@@ -68,6 +108,22 @@ export async function updatePixelCapiToken(pixelId: string, capiToken: string) {
   if (!user) return { error: 'Não autenticado' }
 
   const token = (capiToken || '').trim()
+  if (token) {
+    const { data: pixelRow } = await supabase
+      .from('pixels')
+      .select('pixel_id, platform')
+      .eq('id', pixelId)
+      .eq('user_id', user.id)
+      .maybeSingle()
+    if (pixelRow?.platform === 'meta') {
+      let plainPixelId = ''
+      try { plainPixelId = decryptApiKey(pixelRow.pixel_id) } catch {}
+      if (plainPixelId) {
+        const validationError = await validateMetaPixelToken(plainPixelId, token)
+        if (validationError) return { error: validationError }
+      }
+    }
+  }
   const encrypted = token ? encryptApiKey(token) : null
 
   const { error } = await supabase

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import Script from 'next/script'
 import { isValidPixelId } from '@/lib/pixel-id-validation'
 
@@ -30,30 +30,28 @@ export function PixelFireBackup({ pixels, amount, orderId }: Props) {
     () => pixels.filter(p => p.platform === 'tiktok' && isValidPixelId('tiktok', p.pixel_id)),
     [pixels]
   )
-  const metaSig = useMemo(() => metaPixels.map(p => p.pixel_id).join(','), [metaPixels])
-  const googleSig = useMemo(() => googlePixels.map(p => p.pixel_id).join(','), [googlePixels])
-  const tiktokSig = useMemo(() => tiktokPixels.map(p => p.pixel_id).join(','), [tiktokPixels])
 
-  useEffect(() => {
-    // CORREÇÃO C4 (auditoria tracking): Purchase agora é enviado exclusivamente
-    // via CAPI server-side (order-fulfillment.ts). O pixel client-side não dispara
-    // mais Purchase, evitando duplicação no Meta Ads Manager.
-    // Este componente permanece para carregar os scripts de pixel (PageView etc.)
-    // mas NÃO dispara mais Purchase.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amount, orderId, metaSig, googleSig, tiktokSig])
+  // Purchase redundante no navegador com o MESMO event_id do CAPI
+  // (order_<id>): a Meta deduplica, e se o CAPI falhar o browser cobre.
+  // Só valor/moeda/order_id — nenhum dado pessoal.
+  const purchaseScript = metaPixels
+    .map(
+      (p) =>
+        `fbq('init','${p.pixel_id}');fbq('trackSingle','${p.pixel_id}','Purchase',{value:${Number(amount) || 0},currency:'BRL',content_type:'product'},{eventID:'order_${orderId}'});`
+    )
+    .join('\n')
 
   return (
     <>
       {metaPixels.length > 0 && (
         <Script id="meta-pixel-backup" strategy="afterInteractive">
           {`
-            !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+            if(!window.fbq){!function(f,b,e,v,n,t,s){n=f.fbq=function(){n.callMethod?
             n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
             n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
             t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
-            document,'script','https://connect.facebook.net/en_US/fbevents.js');
-            ${metaPixels.map(p => `fbq('init','${p.pixel_id}');`).join('\n')}
+            document,'script','https://connect.facebook.net/en_US/fbevents.js');}
+            ${purchaseScript}
           `}
         </Script>
       )}

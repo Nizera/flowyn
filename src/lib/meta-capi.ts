@@ -1,10 +1,10 @@
 import { createAdminClient } from '@/utils/supabase/admin'
 import { decryptApiKey } from '@/lib/encryption'
-import crypto from 'crypto'
 // CORREÇÃO W5 (auditoria tracking): META_GRAPH_API era hardcoded aqui e em
 // meta-graph-api.ts. Agora importamos o GRAPH_API canonico (single source of truth).
 import { GRAPH_API } from '@/lib/meta-graph-api'
 import { resolveCapiActionSource } from '@/lib/wa-sales-marking'
+import { normalizePhoneWithDdi, countryFromPhone, resolveTestEventCode, sha256Hex } from '@/lib/meta-matching'
 
 // Token global META_CAPI_ACCESS_TOKEN mantido APENAS como fallback para pixels
 // da própria Flowyn (ambiente dev/teste). Em produção multi-produtor, cada pixel
@@ -12,7 +12,7 @@ import { resolveCapiActionSource } from '@/lib/wa-sales-marking'
 const FALLBACK_CAPI_TOKEN = process.env.META_CAPI_ACCESS_TOKEN || ''
 
 // Eventos suportados pela Meta Conversions API
-export type CapiEventName = 'PageView' | 'ViewContent' | 'InitiateCheckout' | 'Purchase'
+export type CapiEventName = 'PageView' | 'ViewContent' | 'InitiateCheckout' | 'AddPaymentInfo' | 'Purchase'
 
 // Dados base para qualquer evento CAPI
 export interface CapiEventData {
@@ -44,21 +44,13 @@ export interface CapiOrderData extends CapiEventData {
 
 // Dados para eventos de funil (PageView, ViewContent, InitiateCheckout)
 export interface CapiFunnelData extends CapiEventData {
-  eventName: 'PageView' | 'ViewContent' | 'InitiateCheckout'
+  eventName: 'PageView' | 'ViewContent' | 'InitiateCheckout' | 'AddPaymentInfo'
   customerEmail?: string
   customerPhone?: string
   customerName?: string
 }
 
-function sha256(data: string): string {
-  return crypto.createHash('sha256').update(data.toLowerCase().trim()).digest('hex')
-}
-
-function normalizePhone(phone?: string | null): string {
-  if (!phone) return ''
-  const digits = phone.replace(/\D/g, '')
-  return digits.length >= 8 ? digits : ''
-}
+const sha256 = sha256Hex
 
 function normalizeName(name?: string | null): string {
   if (!name) return ''
@@ -133,11 +125,12 @@ async function resolvePixel(
   // Meta, que fica criptografado na coluna pixel_id — por isso a comparação
   // precisa descriptografar as linhas ativas do produtor).
   if (pixelIdOverride) {
-    const { data: pixel } = await supabase
+    let overrideQuery = supabase
       .from('pixels')
       .select('id, pixel_id, platform, is_active, capi_access_token')
       .eq('id', pixelIdOverride)
-      .maybeSingle()
+    if (producerId) overrideQuery = overrideQuery.eq('user_id', producerId)
+    const { data: pixel } = await overrideQuery.maybeSingle()
 
     if (pixel?.is_active && pixel.platform === 'meta') {
       return pixel
@@ -233,8 +226,12 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
 
   // Advanced Matching: incluir PII em TODOS os eventos quando disponível
   if (customerEmail) userData.em = [sha256(customerEmail)]
-  const cleanPhone = normalizePhone(customerPhone)
-  if (cleanPhone) userData.ph = [sha256(cleanPhone)]
+  const cleanPhone = normalizePhoneWithDdi(customerPhone)
+  if (cleanPhone) {
+    userData.ph = [sha256(cleanPhone)]
+    const country = countryFromPhone(cleanPhone)
+    if (country) userData.country = [sha256(country)]
+  }
   const cleanName = normalizeName(customerName)
   if (cleanName) {
     const nameParts = cleanName.split(/\s+/)
@@ -252,7 +249,7 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   }
 
   // External ID para Advanced Matching (melhora matching em ~15%)
-  if (data.externalId) userData.external_id = data.externalId
+  if (data.externalId) userData.external_id = [sha256(data.externalId)]
 
   // Monta custom_data
   const customData: Record<string, unknown> = {}
@@ -281,6 +278,9 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
     if (tp.utm_campaign) customData.utm_campaign = tp.utm_campaign
     if (tp.utm_content) customData.utm_content = tp.utm_content
     if (tp.utm_term) customData.utm_term = tp.utm_term
+    if (tp.campaign_id) customData.campaign_id = tp.campaign_id
+    if (tp.adset_id) customData.adset_id = tp.adset_id
+    if (tp.ad_id) customData.ad_id = tp.ad_id
   }
 
   // Venda fechada no WhatsApp vindo de anúncio: com ctwa_clid o evento é de
@@ -291,7 +291,9 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
     userData.ctwa_clid = actionSource.ctwaClid
   }
 
+  const testEventCode = resolveTestEventCode(process.env, pixelId)
   const payload = {
+    ...(testEventCode ? { test_event_code: testEventCode } : {}),
     data: [
       {
         event_name: data.eventName,
