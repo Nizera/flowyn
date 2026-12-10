@@ -62,6 +62,27 @@ export default function WhatsAppLayout({
   const isChat = pathname === '/dashboard/whatsapp/chats'
   const [sidebarOpen, setSidebarOpen] = useState(true)
 
+  // Agente/CRM de WhatsApp nativo aposentado por enquanto (dados preservados).
+  // Religar com NEXT_PUBLIC_WA_NATIVE_AGENT_ENABLED=true + WA_NATIVE_AGENT_ENABLED=true.
+  if (process.env.NEXT_PUBLIC_WA_NATIVE_AGENT_ENABLED !== 'true') {
+    return (
+      <div className="mx-auto max-w-xl space-y-4 p-8">
+        <h1 className="text-xl font-semibold">WhatsApp nativo pausado</h1>
+        <p className="text-sm text-zinc-400">
+          O agente de WhatsApp da Flowyn está pausado por enquanto. Agora você
+          conecta o seu próprio agente (como o seu Muse) para vender seus
+          produtos: ele atende, oferece os order bumps e gera o Pix pela Flowyn.
+        </p>
+        <Link
+          href="/dashboard/muse"
+          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+        >
+          Conectar meu agente
+        </Link>
+      </div>
+    )
+  }
+
   return (
     <div className={cn("flex min-w-0", isChat && "h-[calc(100dvh-4rem)] overflow-hidden")}>
       <aside

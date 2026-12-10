@@ -52,7 +52,13 @@ const sections: { label: string; items: NavItem[] }[] = [
       { href: '/dashboard/products', label: 'Meus Produtos', icon: Box, exclude: '/dashboard/products/new' },
       { href: '/dashboard/sales', label: 'Minhas Vendas', icon: ShoppingBag },
       { href: '/dashboard/ads', label: 'Meta Ads', icon: Megaphone },
-      { href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageSquare },
+      // WhatsApp nativo aposentado por enquanto; produtor conecta o
+      // proprio agente em /dashboard/muse. Religar a entrada antiga com
+      // NEXT_PUBLIC_WA_NATIVE_AGENT_ENABLED=true (ver feature-flags).
+      ...(process.env.NEXT_PUBLIC_WA_NATIVE_AGENT_ENABLED === 'true'
+        ? [{ href: '/dashboard/whatsapp', label: 'WhatsApp', icon: MessageSquare }]
+        : []),
+      { href: '/dashboard/muse', label: 'Conectar Muse', icon: MessageSquare },
       { href: '/dashboard/referrals', label: 'Indicar', icon: Users },
       { href: '/dashboard/goals', label: 'Conquistas', icon: Trophy },
     ],
