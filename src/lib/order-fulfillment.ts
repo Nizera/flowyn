@@ -9,6 +9,7 @@ import { attributeOrder, removeOrderAttribution } from '@/lib/order-attribution'
 import { sendFirstSaleCertificateEmail } from '@/lib/certificate-email'
 import { sendWebhook } from '@/lib/webhooks'
 import { sendPushToProducer } from '@/lib/push'
+import { confirmCouponReservationForOrder } from '@/lib/coupon-checkout'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -207,6 +208,10 @@ export async function fulfillPaidOrder(
 
   if (orderError) throw orderError
   if (!orderData) return { skipped: true }
+
+  // Uso do cupom só vira definitivo com pagamento confirmado (idempotente;
+  // sem a migration do cupom, é um no-op).
+  await confirmCouponReservationForOrder(supabase, orderId).catch(() => {})
 
   const releaseDelivery = async (state: 'pending' | 'completed') => {
     const { data, error } = await supabase.from('orders')

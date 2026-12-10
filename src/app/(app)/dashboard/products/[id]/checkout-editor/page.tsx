@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { ArrowLeft, BookOpen, Building2, CreditCard, Palette, ShoppingBag, Users } from 'lucide-react'
+import { ArrowLeft, BookOpen, Building2, CreditCard, Palette, ShoppingBag, Tag, Users } from 'lucide-react'
 import { createClient } from '@/utils/supabase/server'
 import { defaultCheckoutConfig, normalizeCheckoutConfig } from '@/lib/checkout-customization'
 import { CheckoutEditorClient } from './CheckoutEditorClient'
@@ -64,6 +64,7 @@ function ProductTabs({ productId, active }: { productId: string; active: string 
     { href: `/dashboard/products/${productId}/journey`, label: 'Mentoria', icon: Users, key: 'journey' },
     { href: `/dashboard/products/${productId}/checkout-editor`, label: 'Checkout', icon: Palette, key: 'checkout' },
     { href: `/dashboard/products/${productId}/order-bumps`, label: 'Order Bumps', icon: ShoppingBag, key: 'order-bumps' },
+    { href: `/dashboard/products/${productId}/coupons`, label: 'Cupons', icon: Tag, key: 'coupons' },
   ]
   return (
     <div className="mt-8 flex gap-2 overflow-x-auto border-b border-border">
