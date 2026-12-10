@@ -7,7 +7,7 @@ import { hashIdentifier } from '@/lib/hash'
 import { getPlatformAccess } from '@/lib/platform-access'
 import { isValidCpfCnpj, isValidEmail, isValidPhone } from '@/lib/validation'
 import { buildWaAgentTrackingParams, isValidCtwaClid } from '@/lib/wa-sales-marking'
-import { isStaticPixExpired, pickPixAddressKey, staticPixExpiresAt, WA_STATIC_PIX_EXPIRATION_SECONDS, WA_STATIC_PIX_MODE } from '@/lib/wa-static-pix'
+import { isStaticPixExpired, isStaticPixOrder, pickPixAddressKey, splitDeliverablePaths, staticPixExpiresAt, WA_STATIC_PIX_EXPIRATION_SECONDS, WA_STATIC_PIX_MODE } from '@/lib/wa-static-pix'
 import { createAdminClient } from '@/utils/supabase/admin'
 
 // Endpoint for external sales agents (Muse Connect). It reuses the normal
@@ -160,17 +160,18 @@ async function loadAvailableBumps(supabase: ReturnType<typeof createAdminClient>
 
 
 
-async function buildMaterialLinks(supabase: ReturnType<typeof createAdminClient>, plan: PlanRow) {
+// Material principal antes do pagamento; bônus só após pagamento
+// confirmado (ver splitDeliverablePaths). Links assinados de 2h.
+async function buildMaterialLinks(supabase: ReturnType<typeof createAdminClient>, plan: PlanRow, part: 'main' | 'bonus') {
   const links: { label: string; url: string }[] = []
-  if (plan.product.delivery_url) {
+  const { mainPaths, bonusPaths } = splitDeliverablePaths(plan.product.delivery_url, plan.product.deliverable_file_paths)
+  if (part === 'main' && plan.product.delivery_url) {
     links.push({ label: plan.product.name, url: plan.product.delivery_url })
   }
-  if (Array.isArray(plan.product.deliverable_file_paths)) {
-    for (const path of plan.product.deliverable_file_paths) {
-      const { data: signed } = await supabase.storage.from('product-files').createSignedUrl(path, 60 * 60 * 2)
-      if (signed?.signedUrl) {
-        links.push({ label: path.split('/').pop() || plan.product.name, url: signed.signedUrl })
-      }
+  for (const path of part === 'main' ? mainPaths : bonusPaths) {
+    const { data: signed } = await supabase.storage.from('product-files').createSignedUrl(path, 60 * 60 * 2)
+    if (signed?.signedUrl) {
+      links.push({ label: path.split('/').pop() || plan.product.name, url: signed.signedUrl })
     }
   }
   return links
@@ -238,7 +239,7 @@ async function handleStaticPix(
       return json({ error: 'Chave de idempotencia ja usada em outro modo de Pix. Use uma nova chave.', order_id: existing.id }, 409)
     }
     if (existing.status === 'paid' || PAID_STATUSES.has(existing.asaas_status || '')) {
-      return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, idempotent: true })
+      return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, bonus_links: await buildMaterialLinks(supabase, plan, 'bonus'), idempotent: true })
     }
     if (existing.status === 'pending' && typeof tracking.pix_payload === 'string' && !isStaticPixExpired(tracking, Date.now())) {
       return json({
@@ -248,7 +249,7 @@ async function handleStaticPix(
         amount: existing.amount,
         pix_copy_paste: tracking.pix_payload,
         expires_at: typeof tracking.pix_expires_at === 'string' ? tracking.pix_expires_at : null,
-        material_links: await buildMaterialLinks(supabase, plan),
+        material_links: await buildMaterialLinks(supabase, plan, 'main'),
         idempotent: true,
       })
     }
@@ -373,7 +374,7 @@ async function handleStaticPix(
     return json({ error: 'Erro ao registrar pedido.' }, 500)
   }
 
-  const materialLinks = await buildMaterialLinks(supabase, plan)
+  const materialLinks = await buildMaterialLinks(supabase, plan, 'main')
 
   return json({
     order_id: order.id,
@@ -489,7 +490,7 @@ export async function POST(req: NextRequest) {
         return json({ error: 'Chave de idempotencia ja usada com outra selecao de order bumps. Use uma nova chave.', order_id: existing.id, status: existing.asaas_status || existing.status, amount: existing.amount, order_bump_ids: existingBumpIds }, 409)
       }
       if (existing.status === 'paid' || PAID_STATUSES.has(existing.asaas_status || '')) {
-        return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, idempotent: true })
+        return json({ order_id: existing.id, payment_id: existing.asaas_payment_id, status: 'paid', paid: true, amount: existing.amount, bonus_links: await buildMaterialLinks(supabase, plan, 'bonus'), idempotent: true })
       }
       if (existing.status === 'pending' && existing.asaas_payment_id && !FAILED_STATUSES.has(existing.asaas_status || '')) {
         const pixData = await getPixQrCode(existing.asaas_payment_id, asaasApiKey)
@@ -784,7 +785,7 @@ export async function GET(req: NextRequest) {
   // a producer token only sees orders its own agent created.
   let orderQuery = supabase
     .from('orders')
-    .select('id, status, asaas_status, asaas_payment_id, amount, includes_order_bump, order_bump_amount, created_at, updated_at, tracking_params')
+    .select('id, plan_id, status, asaas_status, asaas_payment_id, amount, includes_order_bump, order_bump_amount, created_at, updated_at, tracking_params')
     .eq('id', orderId)
   orderQuery = authContext.mode === 'legacy'
     ? orderQuery.eq('tracking_params->>wa_agent', 'ceia-whatsapp')
@@ -796,6 +797,17 @@ export async function GET(req: NextRequest) {
   if (!order) return json({ error: 'Pedido nao encontrado.' }, 404)
 
   const paid = order.status === 'paid' || PAID_STATUSES.has(order.asaas_status || '')
+  // Bônus do funil material-antes-do-pagamento: links só com pagamento
+  // confirmado, nunca na resposta pré-pagamento.
+  let bonusLinks: { label: string; url: string }[] | undefined
+  if (paid && isStaticPixOrder(order.tracking_params)) {
+    const { data: paidPlan } = await supabase
+      .from('plans')
+      .select('id, name, price, billing_type, product:products(id, name, owner_id, is_public, product_type, delivery_url, deliverable_file_paths)')
+      .eq('id', order.plan_id)
+      .maybeSingle()
+    if (paidPlan) bonusLinks = await buildMaterialLinks(supabase, paidPlan as unknown as PlanRow, 'bonus')
+  }
   const expiredStatic = !paid && isStaticPixExpired(order.tracking_params, Date.now())
   const failed = expiredStatic || FAILED_STATUSES.has(order.asaas_status || '') || ['cancelled', 'refunded', 'expired'].includes(order.status || '')
   return json({
@@ -809,5 +821,6 @@ export async function GET(req: NextRequest) {
     order_bump_amount: Number(order.order_bump_amount || 0),
     created_at: order.created_at,
     updated_at: order.updated_at,
+    ...(bonusLinks ? { bonus_links: bonusLinks } : {}),
   })
 }

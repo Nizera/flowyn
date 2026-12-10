@@ -74,3 +74,17 @@ export function checkStaticPixPayment(input: {
   }
   return { ok: true }
 }
+
+// Separação material principal x bônus neste funil: o primeiro arquivo
+// entregável é o material principal (liberado antes do pagamento) e os
+// demais são bônus (só após pagamento confirmado). Se o produto usa
+// delivery_url como material principal, todos os arquivos são bônus.
+// Produtor deve ordenar deliverable_file_paths nessa ordem.
+export function splitDeliverablePaths(
+  deliveryUrl: string | null | undefined,
+  filePaths: string[] | null | undefined,
+): { mainPaths: string[]; bonusPaths: string[] } {
+  const paths = Array.isArray(filePaths) ? filePaths.filter(path => typeof path === 'string' && path.length > 0) : []
+  if (deliveryUrl) return { mainPaths: [], bonusPaths: paths }
+  return { mainPaths: paths.slice(0, 1), bonusPaths: paths.slice(1) }
+}

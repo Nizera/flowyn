@@ -188,8 +188,12 @@ Content-Type: application/json
 ```
 
 Resposta: `order_id`, `amount`, `pix_copy_paste`, `pix_qr_code`,
-`expires_at` (48h) e `material_links` (arquivos com URL assinada de 2h
-para o agente entregar na conversa). A cobrança é um QR Pix estático
+`expires_at` (48h) e `material_links` (URL assinada de 2h só do material
+principal: o primeiro arquivo entregável do produto, ou a `delivery_url`).
+Os demais arquivos são tratados como bônus e NÃO vão na resposta
+pré-pagamento: depois que o status confirmar `paid`, a consulta de status
+retorna `bonus_links` assinados para o agente entregar os bônus. Mantenha
+`deliverable_file_paths` ordenado com o material principal primeiro. A cobrança é um QR Pix estático
 único por pedido; quando o pagamento entra, a Flowyn identifica o pedido
 pelo `pixQrCodeId`, marca como pago e dispara o tracking. Consulte o
 status com `GET ?order_id=` como no fluxo normal (`pending`, `paid` ou

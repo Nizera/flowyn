@@ -5,6 +5,7 @@ import {
   isStaticPixExpired,
   isStaticPixOrder,
   pickPixAddressKey,
+  splitDeliverablePaths,
   staticPixExpiresAt,
   WA_STATIC_PIX_MODE,
 } from '../../src/lib/wa-static-pix.ts'
@@ -60,4 +61,17 @@ test('valor divergente nunca marca venda', () => {
 test('status não pago nunca marca venda', () => {
   assert.deepEqual(checkStaticPixPayment({ ...baseCheck, verifiedStatus: 'PENDING' }), { ok: false, reason: 'status_not_paid' })
   assert.deepEqual(checkStaticPixPayment({ ...baseCheck, verifiedStatus: null }), { ok: false, reason: 'status_not_paid' })
+})
+
+test('material principal é o primeiro arquivo e bônus são os demais', () => {
+  assert.deepEqual(splitDeliverablePaths(null, ['principal.pdf', 'planner.pdf', 'kit.pdf']), {
+    mainPaths: ['principal.pdf'],
+    bonusPaths: ['planner.pdf', 'kit.pdf'],
+  })
+  assert.deepEqual(splitDeliverablePaths('https://exemplo.com/material', ['bonus.pdf']), {
+    mainPaths: [],
+    bonusPaths: ['bonus.pdf'],
+  })
+  assert.deepEqual(splitDeliverablePaths(null, []), { mainPaths: [], bonusPaths: [] })
+  assert.deepEqual(splitDeliverablePaths(null, null), { mainPaths: [], bonusPaths: [] })
 })
