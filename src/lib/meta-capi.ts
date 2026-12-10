@@ -5,6 +5,8 @@ import { decryptApiKey } from '@/lib/encryption'
 import { GRAPH_API } from '@/lib/meta-graph-api'
 import { resolveCapiActionSource } from '@/lib/wa-sales-marking'
 import { normalizePhoneWithDdi, countryFromPhone, resolveTestEventCode, sha256Hex } from '@/lib/meta-matching'
+import { capiRetryDelayMs, CAPI_OUTBOX_MAX_ATTEMPTS } from '@/lib/capi-outbox-policy'
+export { capiRetryDelayMs, CAPI_OUTBOX_MAX_ATTEMPTS }
 
 // Token global META_CAPI_ACCESS_TOKEN mantido APENAS como fallback para pixels
 // da própria Flowyn (ambiente dev/teste). Em produção multi-produtor, cada pixel
@@ -12,7 +14,7 @@ import { normalizePhoneWithDdi, countryFromPhone, resolveTestEventCode, sha256He
 const FALLBACK_CAPI_TOKEN = process.env.META_CAPI_ACCESS_TOKEN || ''
 
 // Eventos suportados pela Meta Conversions API
-export type CapiEventName = 'PageView' | 'ViewContent' | 'InitiateCheckout' | 'AddPaymentInfo' | 'Purchase'
+export type CapiEventName = 'PageView' | 'ViewContent' | 'InitiateCheckout' | 'AddPaymentInfo' | 'Purchase' | 'Refund'
 
 // Dados base para qualquer evento CAPI
 export interface CapiEventData {
@@ -29,11 +31,12 @@ export interface CapiEventData {
   externalId?: string                // ID anônimo persistente (_fl_uid) para Advanced Matching
   value?: number                     // Valor do plano/produto (eventos de funil)
   currency?: string                  // Moeda do valor (padrão BRL)
+  eventTime?: string | number        // Momento real do evento (ex.: pagamento); padrão: agora
 }
 
 // Dados específicos do evento Purchase (extende o base)
 export interface CapiOrderData extends CapiEventData {
-  eventName: 'Purchase'
+  eventName: 'Purchase' | 'Refund'
   orderId: string
   amount: number
   customerEmail: string
@@ -105,8 +108,9 @@ async function resolveCapiAccessToken(
     console.warn('[Meta CAPI] Falha ao buscar ad_account access_token do produtor:', err)
   }
 
-  // 3. Fallback global
-  if (FALLBACK_CAPI_TOKEN) return FALLBACK_CAPI_TOKEN
+  // 3. Fallback global: só com opt-in explícito (produção multi-produtor não
+  // deve enviar evento de um produtor com token de outro/da plataforma)
+  if (FALLBACK_CAPI_TOKEN && process.env.META_CAPI_ALLOW_GLOBAL_FALLBACK === 'true') return FALLBACK_CAPI_TOKEN
 
   return null
 }
@@ -169,6 +173,43 @@ async function resolvePixel(
   return null
 }
 
+type PixelRow = { id: string; pixel_id: string; platform: string; is_active: boolean; capi_access_token: string | null }
+
+/** Todos os pixels Meta ativos do plano (multi-pixel), ou o override único. */
+async function resolvePixels(
+  supabase: ReturnType<typeof createAdminClient>,
+  planId?: string,
+  pixelIdOverride?: string,
+  producerId?: string
+): Promise<PixelRow[]> {
+  if (pixelIdOverride) {
+    const one = await resolvePixel(supabase, undefined, pixelIdOverride, producerId)
+    return one ? [one as PixelRow] : []
+  }
+  if (planId) {
+    const { data: planPixels } = await supabase
+      .from('plan_pixels')
+      .select('pixel:pixels(id, pixel_id, platform, is_active, capi_access_token, user_id)')
+      .eq('plan_id', planId)
+      .limit(10)
+    const rows: PixelRow[] = []
+    const seen = new Set<string>()
+    for (const planPixel of planPixels ?? []) {
+      const raw = (planPixel as { pixel?: unknown })?.pixel
+      const row = (Array.isArray(raw) ? raw[0] : raw) as (PixelRow & { user_id?: string }) | null
+      if (!row?.is_active || row.platform !== 'meta') continue
+      if (producerId && row.user_id && row.user_id !== producerId) continue
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      rows.push(row)
+    }
+    if (rows.length) return rows
+  }
+  const one = await resolvePixel(supabase, planId, undefined, producerId)
+  return one ? [one as PixelRow] : []
+}
+
+
 /**
  * Envia um evento CAPI para a Meta.
  * Suporta PageView, ViewContent, InitiateCheckout e Purchase.
@@ -178,53 +219,40 @@ async function resolvePixel(
  */
 export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   const supabase = createAdminClient()
-
-  const pixelRow = await resolvePixel(supabase, data.planId, data.pixelId, data.producerId)
-
-  if (!pixelRow) {
-    console.warn(`[Meta CAPI] No active Meta pixel linked to this event — skipping`)
-    return
+  const pixels = await resolvePixels(supabase, data.planId, data.pixelId, data.producerId)
+  if (!pixels.length) {
+    console.warn('[Meta CAPI] No active Meta pixel linked to this event — skipping')
+    await logTrackingEvent(supabase, data, 'skipped', 'No active Meta pixel linked')
+    return null
   }
-
-  const pixelId = decryptApiKey(pixelRow.pixel_id)
-
-  const accessToken = await resolveCapiAccessToken(
-    supabase,
-    pixelRow.id,
-    data.producerId,
-    pixelRow.capi_access_token
-  )
-
-  if (!accessToken) {
-    console.warn('[Meta CAPI] Nenhum access token disponível para o pixel — skipping')
-    await logTrackingEvent(supabase, data, 'skipped', 'No CAPI access token available')
-    return
+  let last: unknown = null
+  for (const pixelRow of pixels) {
+    last = await deliverToPixel(supabase, data, pixelRow)
   }
+  return last
+}
 
-  // Monta user_data (PII hash) — Advanced Matching para todos os eventos
+/** Evento de reembolso/chargeback: mesmo matching do Purchase, valor negativo. */
+export async function sendCapiRefundEvent(data: Omit<CapiOrderData, 'eventName' | 'eventId'>) {
+  return sendCapiEvent({
+    ...data,
+    eventName: 'Refund',
+    eventId: `refund_${data.orderId}`,
+    amount: -Math.abs(data.amount),
+  })
+}
+
+function buildPayload(data: CapiOrderData | CapiFunnelData, pixelId: string) {
   const userData: Record<string, unknown> = {
     client_ip_address: data.clientIp,
     client_user_agent: data.userAgent,
   }
-
-  // Extrair dados do cliente (Purchase ou funnel com dados opcionais)
-  let customerEmail = ''
-  let customerPhone = ''
-  let customerName = ''
-
-  if (data.eventName === 'Purchase' && 'customerEmail' in data) {
-    const purchaseData = data as CapiOrderData
-    customerEmail = purchaseData.customerEmail || ''
-    customerPhone = purchaseData.customerPhone || ''
-    customerName = purchaseData.customerName || ''
-  } else if ('customerEmail' in data) {
-    const funnelData = data as CapiFunnelData
-    customerEmail = funnelData.customerEmail || ''
-    customerPhone = funnelData.customerPhone || ''
-    customerName = funnelData.customerName || ''
+  let customerEmail = '', customerPhone = '', customerName = ''
+  if ('customerEmail' in data) {
+    customerEmail = data.customerEmail || ''
+    customerPhone = data.customerPhone || ''
+    customerName = data.customerName || ''
   }
-
-  // Advanced Matching: incluir PII em TODOS os eventos quando disponível
   if (customerEmail) userData.em = [sha256(customerEmail)]
   const cleanPhone = normalizePhoneWithDdi(customerPhone)
   if (cleanPhone) {
@@ -234,105 +262,171 @@ export async function sendCapiEvent(data: CapiOrderData | CapiFunnelData) {
   }
   const cleanName = normalizeName(customerName)
   if (cleanName) {
-    const nameParts = cleanName.split(/\s+/)
-    if (nameParts[0]) userData.fn = [sha256(nameParts[0])]
-    if (nameParts.slice(1).join(' ')) userData.ln = [sha256(nameParts.slice(1).join(' '))]
+    const parts = cleanName.split(/\s+/)
+    if (parts[0]) userData.fn = [sha256(parts[0])]
+    if (parts.slice(1).join(' ')) userData.ln = [sha256(parts.slice(1).join(' '))]
   }
-
-  // fbp/fbc para matching
   if (data.trackingParams?._fbp) userData.fbp = data.trackingParams._fbp
-  if (data.trackingParams?._fbc) {
-    userData.fbc = data.trackingParams._fbc
-  } else if (data.trackingParams?.fbclid) {
-    // Monta o _fbc a partir do fbclid quando o cookie não chegou até aqui
-    userData.fbc = `fb.1.${Date.now()}.${data.trackingParams.fbclid}`
-  }
-
-  // External ID para Advanced Matching (melhora matching em ~15%)
+  if (data.trackingParams?._fbc) userData.fbc = data.trackingParams._fbc
+  else if (data.trackingParams?.fbclid) userData.fbc = `fb.1.${Date.now()}.${data.trackingParams.fbclid}`
   if (data.externalId) userData.external_id = [sha256(data.externalId)]
 
-  // Monta custom_data
   const customData: Record<string, unknown> = {}
-
-  // Produto e dados monetários (funil e Purchase)
-  if (data.productId) {
-    customData.content_ids = [data.productId]
-    customData.content_type = 'product'
-  }
-  if (data.eventName === 'Purchase' && 'amount' in data) {
-    const purchaseData = data as CapiOrderData
-    customData.value = purchaseData.amount
+  if (data.productId) { customData.content_ids = [data.productId]; customData.content_type = 'product' }
+  if ((data.eventName === 'Purchase' || data.eventName === 'Refund') && 'amount' in data) {
+    customData.value = (data as CapiOrderData).amount
     customData.currency = 'BRL'
-    customData.order_id = purchaseData.orderId
+    customData.order_id = (data as CapiOrderData).orderId
     customData.content_type = 'product'
   } else if (typeof data.value === 'number' && Number.isFinite(data.value) && data.value > 0) {
     customData.value = data.value
     customData.currency = data.currency || 'BRL'
   }
-
-  // UTMs para matching avançado
   if (data.trackingParams) {
     const tp = data.trackingParams
-    if (tp.utm_source) customData.utm_source = tp.utm_source
-    if (tp.utm_medium) customData.utm_medium = tp.utm_medium
-    if (tp.utm_campaign) customData.utm_campaign = tp.utm_campaign
-    if (tp.utm_content) customData.utm_content = tp.utm_content
-    if (tp.utm_term) customData.utm_term = tp.utm_term
-    if (tp.campaign_id) customData.campaign_id = tp.campaign_id
-    if (tp.adset_id) customData.adset_id = tp.adset_id
-    if (tp.ad_id) customData.ad_id = tp.ad_id
-  }
-
-  // Venda fechada no WhatsApp vindo de anúncio: com ctwa_clid o evento é de
-  // mensageria e a Meta atribui à campanha clique-para-WhatsApp. Sem ele,
-  // mantém o evento de site de sempre.
-  const actionSource = resolveCapiActionSource(data.trackingParams)
-  if (actionSource.actionSource === 'business_messaging') {
-    userData.ctwa_clid = actionSource.ctwaClid
-  }
-
-  const testEventCode = resolveTestEventCode(process.env, pixelId)
-  const payload = {
-    ...(testEventCode ? { test_event_code: testEventCode } : {}),
-    data: [
-      {
-        event_name: data.eventName,
-        event_time: Math.floor(Date.now() / 1000),
-        event_id: data.eventId,
-        action_source: actionSource.actionSource,
-        ...(actionSource.actionSource === 'business_messaging'
-          ? { messaging_channel: actionSource.messagingChannel }
-          : { event_source_url: data.eventSourceUrl }),
-        user_data: userData,
-        custom_data: Object.keys(customData).length > 0 ? customData : undefined,
-      },
-    ],
-    access_token: accessToken,
-  }
-
-  try {
-    const response = await fetch(`${GRAPH_API}/${pixelId}/events`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-
-    const result = await response.json()
-    const ok = Boolean(result.events_received)
-
-    await logTrackingEvent(supabase, data, ok ? 'sent' : 'failed', ok ? null : (result.error?.message ?? JSON.stringify(result)), result)
-
-    if (!ok) {
-      console.error(`[Meta CAPI] ${data.eventName} send failed:`, result)
+    for (const k of ['utm_source','utm_medium','utm_campaign','utm_content','utm_term','campaign_id','adset_id','ad_id'] as const) {
+      if (tp[k]) customData[k] = tp[k]
     }
+  }
+  const actionSource = resolveCapiActionSource(data.trackingParams)
+  if (actionSource.actionSource === 'business_messaging') userData.ctwa_clid = actionSource.ctwaClid
+  const eventTime = data.eventTime
+    ? Math.floor(new Date(data.eventTime).getTime() / 1000)
+    : Math.floor(Date.now() / 1000)
+  const testEventCode = resolveTestEventCode(process.env, pixelId)
+  return {
+    ...(testEventCode ? { test_event_code: testEventCode } : {}),
+    data: [{
+      event_name: data.eventName,
+      event_time: Number.isFinite(eventTime) && eventTime > 0 ? eventTime : Math.floor(Date.now() / 1000),
+      event_id: data.eventId,
+      action_source: actionSource.actionSource,
+      ...(actionSource.actionSource === 'business_messaging'
+        ? { messaging_channel: actionSource.messagingChannel }
+        : { event_source_url: data.eventSourceUrl }),
+      user_data: userData,
+      custom_data: Object.keys(customData).length ? customData : undefined,
+    }],
+  }
+}
 
+async function postToMeta(pixelId: string, accessToken: string, payload: unknown) {
+  const response = await fetch(`${GRAPH_API}/${pixelId}/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...(payload as object), access_token: accessToken }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const result = await response.json().catch(() => ({}))
+  return { ok: Boolean((result as { events_received?: unknown }).events_received), result }
+}
+
+async function deliverToPixel(
+  supabase: ReturnType<typeof createAdminClient>,
+  data: CapiOrderData | CapiFunnelData,
+  pixelRow: PixelRow,
+) {
+  const pixelId = decryptApiKey(pixelRow.pixel_id)
+  const payload = buildPayload(data, pixelId)
+  // Outbox: persiste antes de enviar (colunas da migration fase1). Se a
+  // migration ainda não foi aplicada, cai para envio direto + log legado.
+  let outboxId: string | null = null
+  const { data: inserted, error: insertError } = await supabase
+    .from('tracking_events')
+    .insert({
+      order_id: 'orderId' in data ? (data as CapiOrderData).orderId : null,
+      product_id: data.productId || null,
+      producer_id: data.producerId,
+      platform: 'meta',
+      event_name: data.eventName,
+      event_id: data.eventId,
+      status: 'pending',
+      pixel_id: pixelId,
+      payload,
+      attempts: 0,
+      next_retry_at: new Date().toISOString(),
+      event_time: new Date(payload.data[0].event_time * 1000).toISOString(),
+    })
+    .select('id')
+    .maybeSingle()
+  if (!insertError && inserted?.id) outboxId = inserted.id
+
+  const accessToken = await resolveCapiAccessToken(supabase, pixelRow.id, data.producerId, pixelRow.capi_access_token)
+  if (!accessToken) {
+    if (outboxId) await markOutbox(supabase, outboxId, 'failed', 1, 'No CAPI access token available')
+    else await logTrackingEvent(supabase, data, 'skipped', 'No CAPI access token available')
+    return null
+  }
+  try {
+    const { ok, result } = await postToMeta(pixelId, accessToken, payload)
+    if (outboxId) {
+      await markOutbox(supabase, outboxId, ok ? 'sent' : 'failed', 1,
+        ok ? null : JSON.stringify((result as { error?: unknown }).error ?? result).slice(0, 500), result)
+    } else {
+      await logTrackingEvent(supabase, data, ok ? 'sent' : 'failed',
+        ok ? null : JSON.stringify((result as { error?: unknown }).error ?? result).slice(0, 500), result)
+    }
     return result
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    await logTrackingEvent(supabase, data, 'failed', message.slice(0, 500))
+    if (outboxId) await markOutbox(supabase, outboxId, 'failed', 1, message.slice(0, 500))
+    else await logTrackingEvent(supabase, data, 'failed', message.slice(0, 500))
     console.error(`[Meta CAPI] ${data.eventName} send error:`, message)
     return null
   }
+}
+
+async function markOutbox(
+  supabase: ReturnType<typeof createAdminClient>,
+  id: string, status: string, attempts: number,
+  errorMessage: string | null, response?: unknown,
+) {
+  const retryable = status === 'failed' && attempts < CAPI_OUTBOX_MAX_ATTEMPTS
+  await supabase.from('tracking_events').update({
+    status: retryable ? 'pending' : status,
+    attempts,
+    error_message: errorMessage,
+    response: response ?? null,
+    next_retry_at: retryable ? new Date(Date.now() + capiRetryDelayMs(attempts)).toISOString() : null,
+  }).eq('id', id)
+}
+
+/** Reprocessa eventos CAPI pendentes do outbox (cron). Idempotente: mesmo event_id. */
+export async function processCapiOutbox(limit = 50): Promise<{ processed: number; sent: number; failed: number }> {
+  const supabase = createAdminClient()
+  const { data: rows, error } = await supabase
+    .from('tracking_events')
+    .select('id, producer_id, pixel_id, payload, attempts, event_name')
+    .eq('status', 'pending')
+    .lte('next_retry_at', new Date().toISOString())
+    .order('next_retry_at', { ascending: true })
+    .limit(limit)
+  if (error || !rows?.length) return { processed: 0, sent: 0, failed: 0 }
+  let sent = 0, failed = 0
+  for (const row of rows) {
+    const attempts = (row.attempts ?? 0) + 1
+    const pixelRow = row.pixel_id
+      ? await resolvePixel(supabase, undefined, row.pixel_id, row.producer_id)
+      : null
+    const token = pixelRow
+      ? await resolveCapiAccessToken(supabase, pixelRow.id, row.producer_id, pixelRow.capi_access_token)
+      : null
+    if (!pixelRow || !token || !row.payload) {
+      await markOutbox(supabase, row.id, 'failed', attempts, 'Pixel/token indisponível no retry')
+      failed++
+      continue
+    }
+    try {
+      const { ok, result } = await postToMeta(row.pixel_id, token, row.payload)
+      await markOutbox(supabase, row.id, ok ? 'sent' : 'failed', attempts,
+        ok ? null : JSON.stringify((result as { error?: unknown }).error ?? result).slice(0, 500), result)
+      if (ok) sent++; else failed++
+    } catch (e) {
+      await markOutbox(supabase, row.id, 'failed', attempts, (e instanceof Error ? e.message : String(e)).slice(0, 500))
+      failed++
+    }
+  }
+  return { processed: rows.length, sent, failed }
 }
 
 async function logTrackingEvent(
@@ -359,5 +453,4 @@ async function logTrackingEvent(
   }
 }
 
-// Re-export para compatibilidade com código existente
 export type { CapiOrderData as CapiPurchaseData }

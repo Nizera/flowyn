@@ -4,7 +4,8 @@ import { getResendClient } from '@/lib/resend'
 import { deliveryEmail, studentPasswordEmail } from '@/lib/email-templates'
 import { getAppUrl } from '@/lib/app-url'
 import { createStudentPasswordSetupUrl, findAuthUserIdByEmail } from '@/lib/student-password-link'
-import { sendCapiEvent } from '@/lib/meta-capi'
+import { sendCapiEvent, sendCapiRefundEvent } from '@/lib/meta-capi'
+import { attributeOrder, removeOrderAttribution } from '@/lib/order-attribution'
 import { sendFirstSaleCertificateEmail } from '@/lib/certificate-email'
 import { sendWebhook } from '@/lib/webhooks'
 import { sendPushToProducer } from '@/lib/push'
@@ -434,7 +435,9 @@ async function notifyAboutPaidOrder(
       eventSourceUrl: `${getAppUrl()}/checkout/${orderData.plan_id}`,
       trackingParams,
       externalId,
+      eventTime: orderData.paid_at || undefined,
     })
+    await attributeOrder(orderId).catch((e) => console.error('[Attribution] attributeOrder failed:', e))
   } catch (capiError) {
     console.error('[fulfillPaidOrder] CAPI event failed:', capiError)
   }
@@ -584,7 +587,7 @@ export async function revokePaidOrder(supabase: SupabaseAdmin, orderId: string, 
     })
     .eq('id', orderId)
     .eq('status', 'paid')
-    .select('*, product:products(id, product_type, delivery_type)')
+    .select('*, product:products(id, owner_id, product_type, delivery_type)')
     .single()
 
   if (orderError || !orderData) {
@@ -617,6 +620,35 @@ export async function revokePaidOrder(supabase: SupabaseAdmin, orderId: string, 
           .eq('product_id', product.id)
       }
     }
+  }
+
+  // Reembolso: corrige atribuição interna e avisa a Meta (valor negativo)
+  await removeOrderAttribution(orderId).catch(() => {})
+  try {
+    const { data: privateCustomer } = await supabase
+      .from('order_customer_private')
+      .select('customer_name, customer_email, document_number, phone')
+      .eq('order_id', orderId)
+      .maybeSingle()
+    const trackingParams = orderData.tracking_params as Record<string, string> | null | undefined
+    await sendCapiRefundEvent({
+      orderId,
+      planId: orderData.plan_id,
+      productId: orderData.product_id,
+      producerId: (product as (Product & { owner_id?: string }) | null)?.owner_id || '',
+      amount: Number(orderData.amount) || 0,
+      customerEmail: privateCustomer?.customer_email || orderData.customer_email || '',
+      customerPhone: privateCustomer?.phone || '',
+      customerName: privateCustomer?.customer_name || orderData.customer_name || '',
+      customerDocument: privateCustomer?.document_number || '',
+      clientIp: orderData.client_ip || '127.0.0.1',
+      userAgent: orderData.user_agent || 'Unknown',
+      eventSourceUrl: `${getAppUrl()}/checkout/${orderData.plan_id}`,
+      trackingParams,
+      externalId: trackingParams?._fl_uid || undefined,
+    })
+  } catch (e) {
+    console.error('[Refund] CAPI refund event failed:', e)
   }
 
   // Cancel any non-terminal referral commission for this payment

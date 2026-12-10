@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/utils/supabase/admin'
+import {
+  mergeTrackingParams,
+  parseTrackingCookie,
+  pickIdentityValue,
+  pickTrackingParams,
+  resolveFbc,
+} from '@/lib/tracking-merge'
 
 // Redirect server-side: resolve public_token → pixel config, seta cookies
 // first-party no domínio da Flowyn com UTMs/click IDs, e redireciona pro checkout.
@@ -33,73 +40,80 @@ export async function GET(
   const { searchParams } = new URL(req.url)
   const dest = searchParams.get('dest') || '/'
 
-  // UTMs e click IDs da query string
+  // Merge sem perdas de todas as fontes (antes era "primeira fonte não-vazia
+  // vence o bloco inteiro": query parcial apagava cookie/referer e vice-versa).
+  // Prioridade por chave, da menor para a maior: Referer < cookie _fl_utm
+  // < query string (o clique mais recente).
   const utmKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'src', 'sck']
   const clickKeys = ['fbclid', 'ttclid', 'gclid', 'campaign_id', 'adset_id', 'ad_id']
+  const trackingKeys = [...utmKeys, ...clickKeys]
 
-  const trackingData: Record<string, string> = {}
-
-  // 1. Lê da query string (prioridade)
-  for (const key of [...utmKeys, ...clickKeys]) {
+  const fromQuery: Record<string, string> = {}
+  for (const key of trackingKeys) {
     const val = searchParams.get(key)
-    if (val) trackingData[key] = val
+    if (val) fromQuery[key] = val
   }
 
-  // 2. Fallback: lê do cookie _fl_utm (setado pelo tracker.js na landing)
-  if (Object.keys(trackingData).length === 0) {
-    const flUtmCookie = req.cookies.get('_fl_utm')?.value
-    if (flUtmCookie) {
-      try {
-        const parsed = JSON.parse(flUtmCookie) as Record<string, string>
-        for (const key of [...utmKeys, ...clickKeys]) {
-          if (parsed[key] && !trackingData[key]) {
-            trackingData[key] = parsed[key]
-          }
-        }
-      } catch {}
-    }
+  const fromCookie = pickTrackingParams(
+    parseTrackingCookie(req.cookies.get('_fl_utm')?.value),
+    trackingKeys
+  )
+
+  // Referer: quando o tracker.js é bloqueado, a URL da landing ainda traz
+  // as UTMs do anúncio. Entra como fonte mais fraca, preenchendo lacunas.
+  const fromReferer: Record<string, string> = {}
+  const referer = req.headers.get('referer')
+  if (referer) {
+    try {
+      const refererUrl = new URL(referer)
+      for (const key of trackingKeys) {
+        const val = refererUrl.searchParams.get(key)
+        if (val) fromReferer[key] = val
+      }
+    } catch {}
   }
 
-  // 3. Fallback: extrai UTMs do header Referer (landing page URL com UTMs)
-  //    Quando tracker.js é bloqueado (ad blocker/JS error), o inject() não roda
-  //    e as UTMs não chegam via query string. O Referer ainda contém a URL
-  //    original da landing com os UTMs do Meta Ads.
-  if (Object.keys(trackingData).length === 0) {
-    const referer = req.headers.get('referer')
-    if (referer) {
-      try {
-        const refererUrl = new URL(referer)
-        for (const key of [...utmKeys, ...clickKeys]) {
-          const val = refererUrl.searchParams.get(key)
-          if (val && !trackingData[key]) {
-            trackingData[key] = val
-          }
-        }
-      } catch {}
-    }
-  }
+  const trackingData = mergeTrackingParams(fromReferer, fromCookie, fromQuery)
 
-  // Session ID
-  const existingSid = req.cookies.get('_fl_sid')?.value
-  const sid = existingSid || crypto.randomUUID()
+  // Sessão/identidade sem quebrar correlação: o fl_sid da landing (query,
+  // injetado pelo tracker) vence o cookie local; só gera novo se não houver
+  // nenhum. Antes o cookie local sobrescrevia o da landing no destino.
+  const sid =
+    pickIdentityValue(searchParams.get('fl_sid'), req.cookies.get('_fl_sid')?.value) ||
+    crypto.randomUUID()
+  // _fl_uid: repassa o da landing ou o cookie; gera e planta se não houver,
+  // para o checkout/Purchase terem external_id estável neste domínio.
+  const uid =
+    pickIdentityValue(searchParams.get('_fl_uid'), req.cookies.get('_fl_uid')?.value) ||
+    crypto.randomUUID()
+  const fbp = pickIdentityValue(searchParams.get('_fbp'), req.cookies.get('_fbp')?.value)
+  // _fbc coerente com o fbclid mais recente (novo clique regenera).
+  const fbc = resolveFbc(
+    pickIdentityValue(searchParams.get('_fbc'), req.cookies.get('_fbc')?.value),
+    trackingData.fbclid
+  )
 
   // Monta URL de destino com UTMs preservadas
   const destUrl = new URL(dest, req.url)
 
   // Query params não-UTM do redirect (ex: plan_id, etc.)
   for (const [key, val] of searchParams.entries()) {
-    if (!utmKeys.includes(key) && !clickKeys.includes(key) && key !== 'dest' && key !== 'sid') {
+    if (!trackingKeys.includes(key) && key !== 'dest' && key !== 'sid') {
       destUrl.searchParams.set(key, val)
     }
   }
 
-  // Injeta UTMs na URL de destino
+  // Injeta UTMs na URL de destino (preenche lacunas; parâmetro explícito
+  // do destino não é apagado)
   for (const [key, val] of Object.entries(trackingData)) {
     if (!destUrl.searchParams.has(key)) {
       destUrl.searchParams.set(key, val)
     }
   }
   destUrl.searchParams.set('fl_sid', sid)
+  destUrl.searchParams.set('_fl_uid', uid)
+  if (fbp && !destUrl.searchParams.has('_fbp')) destUrl.searchParams.set('_fbp', fbp)
+  if (fbc) destUrl.searchParams.set('_fbc', fbc)
 
   // Response com cookies first-party
   const response = NextResponse.redirect(destUrl.toString(), 302)
@@ -124,9 +138,16 @@ export async function GET(
     })
   }
 
+  // Cookie _fl_uid (365 dias): identidade estável p/ external_id
+  response.cookies.set('_fl_uid', uid, {
+    path: '/',
+    maxAge: 365 * 24 * 60 * 60,
+    sameSite: 'lax',
+    secure: true,
+    httpOnly: false,
+  })
+
   // Planta _fbp/_fbc no domínio Flowyn (recebidos via query params do tracker.js)
-  const fbp = searchParams.get('_fbp')
-  const fbc = searchParams.get('_fbc')
   if (fbp) {
     response.cookies.set('_fbp', fbp, {
       path: '/',

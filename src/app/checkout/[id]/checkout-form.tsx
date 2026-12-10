@@ -4,6 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CreditCard, Loader2, Lock, Mail, MapPin, Phone, Search, ShieldCheck, User as UserIcon, QrCode } from 'lucide-react'
 import { formatCardNumber, formatCpfCnpj, formatPhone, formatPostalCode, lookupPostalCode, type CepAddress } from '@/lib/brazil-fields'
 import { processAndCollectParams } from 'meta-capi-param-builder-clientjs'
+import {
+  mergeTrackingParams,
+  parseTrackingCookie,
+  pickTrackingParams,
+  resolveFbc,
+} from '@/lib/tracking-merge'
 
 interface OrderBumpData {
   id?: string
@@ -89,7 +95,6 @@ export function CheckoutForm({
     try { processAndCollectParams(window.location.href) } catch {}
 
     const params = new URLSearchParams(window.location.search)
-    const result: Record<string, string> = {}
     const knownParams = [
       'utm_source', 'utm_campaign', 'utm_medium', 'utm_content', 'utm_term',
       'src', 'sck', 'gclid', 'fbclid', 'ttclid', 'campaign_id', 'adset_id', 'ad_id',
@@ -101,55 +106,83 @@ export function CheckoutForm({
       'fl_sid',
     ]
 
-    let hasUrlParams = false
+    // Merge sem perdas de todas as fontes, por chave (antes era bloco a
+    // bloco: URL parcial apagava o sessionStorage e _fl_utm só entrava se a
+    // URL viesse vazia). Prioridade da menor para a maior:
+    // cookie _fl_utm < sessionStorage < URL (clique mais recente).
+    const cookieJar: Record<string, string> = {}
+    for (const c of document.cookie.split('; ')) {
+      const eq = c.indexOf('=')
+      if (eq > 0) cookieJar[c.slice(0, eq)] = c.slice(eq + 1)
+    }
+    // _fl_utm só existe neste domínio se plantado por visita anterior ao
+    // próprio checkout/redirect (cookie da landing externa não é acessível).
+    const fromCookieUtm = parseTrackingCookie(cookieJar._fl_utm)
+
+    let fromSession: Record<string, string> = {}
+    try {
+      const stored = sessionStorage.getItem('flowyn_tracking')
+      if (stored) fromSession = pickTrackingParams(JSON.parse(stored), knownParams)
+    } catch {}
+
+    const fromUrl: Record<string, string> = {}
     for (const key of knownParams) {
       const val = params.get(key)
-      if (val) {
-        result[key] = val
-        hasUrlParams = true
-      }
+      if (val) fromUrl[key] = val
     }
 
-    if (hasUrlParams) {
-      try { sessionStorage.setItem('flowyn_tracking', JSON.stringify(result)) } catch {}
-    } else {
-      try {
-        const stored = sessionStorage.getItem('flowyn_tracking')
-        if (stored) {
-          const parsed = JSON.parse(stored) as Record<string, string>
-          for (const key of knownParams) if (parsed[key]) result[key] = parsed[key]
-        }
-      } catch {}
+    const result = mergeTrackingParams(fromCookieUtm, fromSession, fromUrl)
+
+    // Identidade em cookie local preenche lacunas (URL da landing vence);
+    // _fl_sid local correlaciona quando a URL não trouxe fl_sid.
+    const safeDecode = (value: string | undefined) => {
+      if (!value) return undefined
+      try { return decodeURIComponent(value) } catch { return value }
+    }
+    const identityFromCookies = pickTrackingParams(
+      {
+        _fbp: safeDecode(cookieJar._fbp),
+        _fbc: safeDecode(cookieJar._fbc),
+        _fl_uid: safeDecode(cookieJar._fl_uid),
+        fl_sid: safeDecode(cookieJar._fl_sid),
+      },
+      ['_fbp', '_fbc', '_fl_uid', 'fl_sid']
+    )
+    for (const [key, val] of Object.entries(identityFromCookies)) {
+      if (!result[key]) result[key] = val
     }
 
-    // Lê cookie first-party _fl_utm como último fallback.
-    // IMPORTANTE: este cookie é setado no domínio da landing externa (tracker.js).
-    // Se a landing é em domínio diferente de flowyn.com, o cookie NÃO é acessível
-    // aqui por restrição same-origin do browser. Funciona apenas se o cookie foi
-    // setado em visitas anteriores ao próprio domínio flowyn.com.
-    if (!hasUrlParams) {
-      try {
-        const all = document.cookie.split('; ')
-        for (const c of all) {
-          const [k, v] = c.split('=', 2) as [string, string | undefined]
-          if (k === '_fl_utm' && v) {
-            try {
-              const parsed = JSON.parse(decodeURIComponent(v)) as Record<string, string>
-              Object.keys(parsed).forEach((pk) => {
-                if (knownParams.includes(pk) && !result[pk]) result[pk] = parsed[pk]
-              })
-            } catch {}
-          }
-        }
-      } catch {}
+    // _fbc coerente com o fbclid mais recente: clique novo regenera,
+    // mesmo clique preserva o timestamp original.
+    const resolvedFbc = resolveFbc(result._fbc, result.fbclid)
+    if (resolvedFbc) result._fbc = resolvedFbc
+
+    // Persiste o merge (não só a URL) para navegação posterior na aba não
+    // perder chaves de fontes anteriores.
+    try { sessionStorage.setItem('flowyn_tracking', JSON.stringify(result)) } catch {}
+
+    // Planta cookies de identidade recebidos neste domínio: visita futura
+    // ao checkout sem query string mantém _fbp/_fbc/_fl_uid/fl_sid e as
+    // UTMs (_fl_utm) em vez de perder a atribuição cross-domain.
+    const plantCookie = (name: string, value: string | undefined, days: number) => {
+      if (!value) return
+      const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toUTCString()
+      const secure = window.location.protocol === 'https:' ? '; Secure' : ''
+      document.cookie =
+        `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax${secure}`
+    }
+    plantCookie('_fbp', result._fbp, 90)
+    plantCookie('_fbc', result._fbc, 90)
+    plantCookie('_fl_uid', result._fl_uid, 365)
+    plantCookie('_fl_sid', result.fl_sid, 30)
+    const utmSubset = pickTrackingParams(result, [
+      'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+      'src', 'sck', 'fbclid', 'gclid', 'ttclid', 'campaign_id', 'adset_id', 'ad_id',
+    ])
+    if (Object.keys(utmSubset).length > 0) {
+      plantCookie('_fl_utm', JSON.stringify(utmSubset), 30)
     }
 
-    const cookies = document.cookie.split('; ')
-    for (const c of cookies) {
-      const [k, v] = c.split('=', 2) as [string, string | undefined]
-      // A identidade vinda da landing (URL) tem prioridade sobre o cookie local
-      if ((k === '_fbp' || k === '_fbc' || k === '_fl_uid') && v && !result[k]) result[k] = v
-    }
     setTrackingParams(Object.keys(result).length > 0 ? result : undefined)
     setTrackingReady(true)
   }, [planId, previewMode])

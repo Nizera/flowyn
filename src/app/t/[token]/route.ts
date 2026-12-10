@@ -125,24 +125,29 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
     return out;
   }
 
+  // Merge sem perdas (espelha src/lib/tracking-merge.ts): a URL atual
+  // atualiza só as chaves que traz; chaves de visitas anteriores no
+  // _fl_utm são preservadas em vez de apagadas por sobrescrita parcial.
   function persistTracking(){
-    var trackedKeys = UTM_KEYS.concat(CLICK_KEYS);
-    var have = false;
-    var currentSearch = window.location.search || "";
-    if (currentSearch.indexOf("utm_") !== -1 || currentSearch.indexOf("clid") !== -1 || currentSearch.indexOf("_id=") !== -1) {
-      var cur = readCurrentTracking();
-      if (Object.keys(cur).length > 0) {
-        setCookie("_fl_utm", JSON.stringify(cur), 30);
-        have = true;
-      }
+    var merged = {};
+    var stored = getCookie("_fl_utm");
+    if (stored) {
+      try {
+        var parsed = JSON.parse(stored);
+        var trackedKeys = UTM_KEYS.concat(CLICK_KEYS);
+        for (var i = 0; i < trackedKeys.length; i++) {
+          if (parsed[trackedKeys[i]]) merged[trackedKeys[i]] = parsed[trackedKeys[i]];
+        }
+      } catch(e) {}
     }
-    if (!have) {
-      var stored = getCookie("_fl_utm");
-      if (stored) {
-        try { return JSON.parse(stored); } catch(e) {}
-      }
+    var cur = readCurrentTracking();
+    for (var key in cur) {
+      if (cur.hasOwnProperty(key) && cur[key]) merged[key] = cur[key];
     }
-    return readCurrentTracking();
+    if (Object.keys(merged).length > 0) {
+      setCookie("_fl_utm", JSON.stringify(merged), 30);
+    }
+    return merged;
   }
 
   var trackingParams = persistTracking();
@@ -165,8 +170,14 @@ function buildTrackerJs(publicToken: string, appUrl: string, pixelId: string): s
   }
   function currentFbc(){
     var existing = getCookie("_fbc");
-    if (existing) return existing;
-    if (!fbclid) return null;
+    if (!fbclid) return existing;
+    // fbclid novo atualiza o _fbc (antes o antigo vencia para sempre);
+    // mesmo fbclid preserva o timestamp original do clique.
+    if (existing) {
+      var parts = existing.split(".");
+      var embedded = parts.length >= 4 ? parts.slice(3).join(".") : null;
+      if (embedded === fbclid) return existing;
+    }
     var generated = "fb.1." + Date.now() + "." + fbclid;
     setCookie("_fbc", generated, 90);
     return generated;

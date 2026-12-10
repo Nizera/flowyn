@@ -1,6 +1,17 @@
 import 'server-only'
 import { createAdminClient } from '@/utils/supabase/admin'
 import { GRAPH_API } from '@/lib/meta-graph-api'
+import {
+  META_ATTRIBUTION_WINDOWS,
+  isMetaTokenInvalidError,
+  resolveSyncWindow,
+  sanitizeMetaErrorMessage,
+  type MetaGraphError,
+  type MetaSyncOptions,
+  type ResolvedSyncWindow,
+} from '@/lib/meta-sync-window'
+
+export type { MetaSyncOptions } from '@/lib/meta-sync-window'
 
 function extractActions(actions: any[] | undefined, type: string): number {
   if (!actions) return 0
@@ -19,36 +30,123 @@ function parseBudget(value: string | undefined): number | null {
   return parseInt(value, 10)
 }
 
-function getDateRange(sinceDate?: string) {
-  const now = new Date()
-  const since = sinceDate ? new Date(sinceDate) : new Date(now)
-  if (!sinceDate) since.setDate(since.getDate() - 90)
-  return JSON.stringify({
-    since: since.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }),
-    until: now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }),
-  })
-}
 
-type SyncResult = {
+export type SyncResult = {
   totalApiCalls: number
   totalRowsSynced: number
   errors: string[]
   rateLimitHeader: string | null
+  /** Janela efetivamente sincronizada (incremental por default). */
+  window: ResolvedSyncWindow
+  /**
+   * Status distinguível para o produtor: 'token_invalid' significa que o
+   * token OAuth da conta expirou/foi revogado e precisa reconectar —
+   * diferente de 'partial' (erro genérico em parte do sync).
+   */
+  status: 'completed' | 'partial' | 'token_invalid'
+  errorCode: 'meta_token_invalid' | null
+  tokenInvalid: boolean
+  /** Breakdowns placement/device: 'disabled' até a migration ser aplicada
+   *  e META_SYNC_BREAKDOWNS_ENABLED=true; 'schema_missing' se a flag ligou
+   *  antes da migration (código tolerante, sync principal não falha). */
+  breakdowns: 'disabled' | 'synced' | 'schema_missing'
 }
+
+class MetaTokenInvalidError extends Error {}
 
 export async function syncAccountFull(
   supabase: ReturnType<typeof createAdminClient>,
   userId: string,
   adAccountId: string,
   accessToken: string,
-  syncFromDate?: string
+  // Legado: string era a data inicial e todo sync ressincronizava desde o
+  // início. Agora string é só o piso da reconciliação completa; o default
+  // é incremental (últimos N dias). Full só com { mode: 'full' } explícito.
+  syncOptions?: string | MetaSyncOptions
 ): Promise<SyncResult> {
   let totalApiCalls = 0
   let totalRowsSynced = 0
   const errors: string[] = []
   let rateLimitHeader: string | null = null
-  const timeRange = getDateRange(syncFromDate)
-  const timeRangeObj = JSON.parse(timeRange)
+  let tokenInvalid = false
+  let breakdownsState: SyncResult['breakdowns'] = 'disabled'
+  const options: MetaSyncOptions =
+    typeof syncOptions === 'string'
+      ? { syncFromDate: syncOptions }
+      : (syncOptions ?? {})
+  const window = resolveSyncWindow(
+    options,
+    new Date(),
+    process.env.META_SYNC_WINDOW_DAYS
+  )
+  const timeRange = JSON.stringify({ since: window.since, until: window.until })
+  const attributionParam =
+    `&action_attribution_windows=${encodeURIComponent(JSON.stringify(META_ATTRIBUTION_WINDOWS))}` +
+    '&use_unified_attribution_setting=false'
+
+  function buildResult(): SyncResult {
+    return {
+      totalApiCalls,
+      totalRowsSynced,
+      errors,
+      rateLimitHeader,
+      window,
+      status: tokenInvalid
+        ? 'token_invalid'
+        : errors.length > 0
+          ? 'partial'
+          : 'completed',
+      errorCode: tokenInvalid ? 'meta_token_invalid' : null,
+      tokenInvalid,
+      breakdowns: breakdownsState,
+    }
+  }
+
+  // Alerta de token inválido: sync_logs com status próprio + notificação
+  // in-app existente (dedup: no máximo uma não-lida por conta em 24h, para
+  // o cron de 30 min não virar spam). Tolerante a tabela ausente/erro —
+  // alerta nunca derruba o sync. Nunca grava o token.
+  async function recordTokenInvalidAlert(): Promise<void> {
+    try {
+      await supabase.from('sync_logs').insert({
+        user_id: userId,
+        ad_account_id: adAccountId,
+        sync_type: window.mode,
+        status: 'token_invalid',
+        api_calls_made: totalApiCalls,
+        rows_synced: totalRowsSynced,
+        error_message:
+          'meta_token_invalid: token OAuth inválido ou expirado; reconecte a conta Meta.',
+        completed_at: new Date().toISOString(),
+      })
+    } catch (err) {
+      console.warn('[Meta Sync] sync_logs token_invalid insert failed:', err)
+    }
+    try {
+      const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+      const { data: existing } = await supabase
+        .from('in_app_notifications')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('notification_type', 'meta_token_invalid')
+        .eq('is_read', false)
+        .eq('metadata->>ad_account_id', adAccountId)
+        .gte('created_at', since24h)
+        .limit(1)
+      if (!existing || existing.length === 0) {
+        await supabase.from('in_app_notifications').insert({
+          user_id: userId,
+          title: 'Conta Meta desconectada',
+          body: 'O token da sua conta de anúncios expirou ou foi revogado e o sync de campanhas parou. Reconecte a conta para voltar a sincronizar gasto e resultados.',
+          href: '/dashboard/ads',
+          notification_type: 'meta_token_invalid',
+          metadata: { ad_account_id: adAccountId, error_code: 'meta_token_invalid' },
+        })
+      }
+    } catch (err) {
+      console.warn('[Meta Sync] token_invalid notification failed:', err)
+    }
+  }
 
   // CORREÇÃO W9 (auditoria tracking): advisory lock defensivo via sync_lock_until.
   // Janela de lock: 5 min (sync típico leva <2 min).
@@ -74,15 +172,28 @@ export async function syncAccountFull(
   // If lock update succeeded but no rows were affected, another sync holds the lock
   if (!lockError && (!lockData || lockData.length === 0)) {
     console.warn(`[Meta Sync] Lock held by another process for ${adAccountId} — skipping`)
-    return {
-      totalApiCalls: 0,
-      totalRowsSynced: 0,
-      errors: ['Sync já em andamento para esta conta (advisory lock ativo). Tente novamente em alguns minutos.'],
-      rateLimitHeader: null,
-    }
+    errors.push('Sync já em andamento para esta conta (advisory lock ativo). Tente novamente em alguns minutos.')
+    return buildResult()
   }
 
   try {
+
+  // Registra erro da Meta sem expor o token. Token inválido aborta o sync
+  // (continuar só queimaria rate limit) e vira status distinguível.
+  function noteMetaError(prefix: string, error: MetaGraphError): void {
+    const message = sanitizeMetaErrorMessage(
+      error.message || 'Erro desconhecido da Meta',
+      accessToken
+    )
+    if (isMetaTokenInvalidError(error)) {
+      tokenInvalid = true
+      errors.push(
+        `meta_token_invalid: token da conta de anúncios inválido ou expirado — reconecte a conta Meta. (${prefix}: ${message})`
+      )
+      throw new MetaTokenInvalidError(message)
+    }
+    errors.push(`${prefix}: ${message}`)
+  }
 
   function metaApiCall(url: string): Promise<{ data: any; header: string | null }> {
     return fetch(url).then(async res => {
@@ -91,17 +202,33 @@ export async function syncAccountFull(
         || res.headers.get('x-fb-ads-insights-throttle')
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}))
-        const msg = errBody?.error?.message || `HTTP ${res.status}`
-        return { data: { error: { message: msg } }, header }
+        const graphError: MetaGraphError = {
+          ...(errBody?.error || {}),
+          message: errBody?.error?.message || `HTTP ${res.status}`,
+          httpStatus: res.status,
+        }
+        return { data: { error: graphError }, header }
       }
       const data = await res.json()
+      // Graph às vezes devolve 200 com { error } — normaliza igual.
+      if (data?.error) {
+        return { data: { error: { ...data.error, httpStatus: res.status } }, header }
+      }
       return { data, header }
     }).catch(err => {
-      return { data: { error: { message: err?.message || 'Network error' } }, header: null }
+      return {
+        data: { error: { message: sanitizeMetaErrorMessage(err?.message || 'Network error', accessToken) } },
+        header: null,
+      }
     })
   }
 
-  async function fetchAllPages(url: string): Promise<{ allData: any[]; header: string | null }> {
+  // Paginação por cursor (paging.next) para entidades e insights — sem
+  // limit=500 seco truncando contas com mais de 500 campanhas/conjuntos/ads.
+  async function fetchAllPages(
+    url: string,
+    prefix: string
+  ): Promise<{ allData: any[]; header: string | null; pages: number }> {
     const allData: any[] = []
     let currentUrl: string | null = url
     let lastHeader: string | null = null
@@ -113,7 +240,9 @@ export async function syncAccountFull(
       lastHeader = header
 
       if (data.error) {
-        errors.push(`Pagination: ${data.error.message}`)
+        // Lança MetaTokenInvalidError se for token; senão registra e para
+        // esta coleção (mantém o que já veio nas páginas anteriores).
+        noteMetaError(prefix, data.error)
         break
       }
 
@@ -128,24 +257,37 @@ export async function syncAccountFull(
       }
     }
 
-    return { allData, header: lastHeader }
+    return { allData, header: lastHeader, pages: safety }
   }
 
   function delay(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms))
   }
 
-  // 1. Sync Campaigns
-  const { data: campaignsData, header: ch } = await metaApiCall(
-    `${GRAPH_API}/act_${adAccountId}/campaigns?fields=id,name,status,effective_status,objective,buying_type,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,created_time,updated_time&limit=500&access_token=${accessToken}`
-  )
-  totalApiCalls++
-  rateLimitHeader = ch
+  async function upsertEntityRows(
+    table: string,
+    rows: any[],
+    onConflict: string
+  ): Promise<string | null> {
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await supabase
+        .from(table)
+        .upsert(rows.slice(i, i + 500), { onConflict })
+      if (error) return error.message
+    }
+    return null
+  }
 
-  if (campaignsData.error) {
-    errors.push(`Campaigns: ${campaignsData.error.message}`)
-    console.error('[Meta Sync] Campaigns API error:', campaignsData.error.message)
-  } else if (campaignsData.data) {
+  // 1. Sync Campaigns (paginado por cursor)
+  const { allData: campaignsList, header: ch, pages: campaignPages } = await fetchAllPages(
+    `${GRAPH_API}/act_${adAccountId}/campaigns?fields=id,name,status,effective_status,objective,buying_type,daily_budget,lifetime_budget,bid_strategy,special_ad_categories,created_time,updated_time&limit=500&access_token=${accessToken}`,
+    'Campaigns'
+  )
+  totalApiCalls += campaignPages
+  rateLimitHeader = ch
+  const campaignsData = { data: campaignsList }
+
+  if (campaignsData.data.length > 0) {
     console.log(`[Meta Sync] Campaigns returned from Meta API: ${campaignsData.data.length}`)
     console.log('[Meta Sync] Campaign names:', campaignsData.data.map((c: any) => `${c.name} (${c.id}) [${c.effective_status}]`))
     const now = new Date().toISOString()
@@ -167,11 +309,12 @@ export async function syncAccountFull(
       synced_at: now,
       updated_at: now,
     }))
-    const { error: upsertErr } = await supabase
-      .from('campaigns')
-      .upsert(campaignRows, { onConflict: 'user_id,ad_account_id,campaign_id' })
+    const upsertErr = await upsertEntityRows(
+      'campaigns', campaignRows, 'user_id,ad_account_id,campaign_id'
+    )
     if (upsertErr) {
-      console.error('[Meta Sync] Campaigns batch upsert error:', upsertErr.message)
+      console.error('[Meta Sync] Campaigns batch upsert error:', upsertErr)
+      errors.push(`Campaigns upsert: ${upsertErr}`)
     }
     totalRowsSynced += campaignsData.data.length
     console.log(`[Meta Sync] Synced ${campaignsData.data.length} campaigns to local DB`)
@@ -202,16 +345,16 @@ export async function syncAccountFull(
       .in('campaign_id', excludedArr)
   }
 
-  // 2. Sync Ad Sets
-  const { data: adsetsData, header: ah } = await metaApiCall(
-    `${GRAPH_API}/act_${adAccountId}/adsets?fields=id,name,campaign_id,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,budget_remaining,daily_budget,lifetime_budget,start_time,end_time,targeting&limit=500&access_token=${accessToken}`
+  // 2. Sync Ad Sets (paginado por cursor)
+  const { allData: adsetsList, header: ah, pages: adsetPages } = await fetchAllPages(
+    `${GRAPH_API}/act_${adAccountId}/adsets?fields=id,name,campaign_id,status,effective_status,optimization_goal,billing_event,bid_strategy,bid_amount,budget_remaining,daily_budget,lifetime_budget,start_time,end_time,targeting&limit=500&access_token=${accessToken}`,
+    'AdSets'
   )
-  totalApiCalls++
+  totalApiCalls += adsetPages
   rateLimitHeader = ah
+  const adsetsData = { data: adsetsList }
 
-  if (adsetsData.error) {
-    errors.push(`AdSets: ${adsetsData.error.message}`)
-  } else if (adsetsData.data) {
+  if (adsetsData.data.length > 0) {
     const adsetNow = new Date().toISOString()
     const adsetRows = adsetsData.data.map((a: any) => ({
       user_id: userId,
@@ -234,25 +377,26 @@ export async function syncAccountFull(
       synced_at: adsetNow,
       updated_at: adsetNow,
     }))
-    const { error: adsetUpsertErr } = await supabase
-      .from('ad_sets')
-      .upsert(adsetRows, { onConflict: 'user_id,ad_account_id,ad_set_id' })
+    const adsetUpsertErr = await upsertEntityRows(
+      'ad_sets', adsetRows, 'user_id,ad_account_id,ad_set_id'
+    )
     if (adsetUpsertErr) {
-      console.error('[Meta Sync] AdSets batch upsert error:', adsetUpsertErr.message)
+      console.error('[Meta Sync] AdSets batch upsert error:', adsetUpsertErr)
+      errors.push(`AdSets upsert: ${adsetUpsertErr}`)
     }
     totalRowsSynced += adsetsData.data.length
   }
 
-  // 3. Sync Ads + Creatives
-  const { data: adsData, header: adh } = await metaApiCall(
-    `${GRAPH_API}/act_${adAccountId}/ads?fields=id,name,adset_id,campaign_id,status,effective_status,creative{id,name,object_story_spec,effective_object_story_id,url_tags},tracking_specs,ad_review_feedback&limit=500&access_token=${accessToken}`
+  // 3. Sync Ads + Creatives (paginado por cursor)
+  const { allData: adsList, header: adh, pages: adPages } = await fetchAllPages(
+    `${GRAPH_API}/act_${adAccountId}/ads?fields=id,name,adset_id,campaign_id,status,effective_status,creative{id,name,object_story_spec,effective_object_story_id,url_tags},tracking_specs,ad_review_feedback&limit=500&access_token=${accessToken}`,
+    'Ads'
   )
-  totalApiCalls++
+  totalApiCalls += adPages
   rateLimitHeader = adh
+  const adsData = { data: adsList }
 
-  if (adsData.error) {
-    errors.push(`Ads: ${adsData.error.message}`)
-  } else if (adsData.data) {
+  if (adsData.data.length > 0) {
     const adNow = new Date().toISOString()
     const adRows = adsData.data.map((a: any) => {
       const creative = a.creative || {}
@@ -285,24 +429,45 @@ export async function syncAccountFull(
         updated_at: adNow,
       }
     })
-    const { error: adUpsertErr } = await supabase
-      .from('ads')
-      .upsert(adRows, { onConflict: 'user_id,ad_account_id,ad_id' })
+    const adUpsertErr = await upsertEntityRows(
+      'ads', adRows, 'user_id,ad_account_id,ad_id'
+    )
     if (adUpsertErr) {
-      console.error('[Meta Sync] Ads batch upsert error:', adUpsertErr.message)
+      console.error('[Meta Sync] Ads batch upsert error:', adUpsertErr)
+      errors.push(`Ads upsert: ${adUpsertErr}`)
     }
     totalRowsSynced += adsData.data.length
   }
 
-  // Helper to upsert insights in batches
-  async function upsertInsights(rows: any[], level: string) {
+  // Helper to upsert insights in batches.
+  // Breakdowns (placement/device) exigem colunas novas em ad_insights_cache
+  // (migration 20261210002, NÃO aplicada por este código). Código tolerante
+  // nos dois sentidos:
+  // - pré-migration: linhas agregadas usam o onConflict antigo;
+  // - pós-migration (unique inclui as dimensões): o upsert antigo falha com
+  //   "no unique or exclusion constraint matching" e tentamos de novo com
+  //   dimensões vazias + onConflict novo;
+  // - linhas de breakdown só são buscadas com META_SYNC_BREAKDOWNS_ENABLED
+  //   =true; se a flag ligar antes da migration, o erro de coluna vira
+  //   breakdowns='schema_missing' (warning), sem falhar o sync principal.
+  let schemaHasBreakdownDims: boolean | null = null
+  const AGGREGATE_CONFLICT =
+    'ad_account_id,campaign_id,ad_set_id,ad_id,insight_level,date'
+  const BREAKDOWN_CONFLICT =
+    'ad_account_id,campaign_id,ad_set_id,ad_id,insight_level,date,publisher_platform,platform_position,impression_device'
+
+  async function upsertInsights(
+    rows: any[],
+    level: string,
+    breakdown = false
+  ): Promise<void> {
     const BATCH_SIZE = 500
 
-    function mapRow(row: any) {
+    function mapRow(row: any, withDims: boolean) {
       const purchases = extractActions(row.actions, 'purchase')
       const purchaseValue = extractActionValues(row.action_values, 'purchase')
       const leadCount = extractActions(row.actions, 'lead')
-      return {
+      const base = {
         ad_account_id: adAccountId,
         campaign_id: row.campaign_id,
         campaign_name: row.campaign_name || row.adset_name || row.ad_name || '',
@@ -332,69 +497,154 @@ export async function syncAccountFull(
         conversion_rate_ranking: row.conversion_rate_ranking || null,
         date: row.date_start,
       }
+      if (!withDims) return base
+      return {
+        ...base,
+        publisher_platform: row.publisher_platform || '',
+        platform_position: row.platform_position || '',
+        impression_device: row.impression_device || '',
+        attribution_window: window.attributionWindow,
+      }
+    }
+
+    function isActiveRow(row: ReturnType<typeof mapRow>) {
+      return (
+        !excludedCampaignIds.has(row.campaign_id) &&
+        (row.spend > 0 ||
+          row.impressions > 0 ||
+          row.clicks > 0 ||
+          row.conversions > 0 ||
+          row.landing_page_views > 0 ||
+          row.initiate_checkout > 0 ||
+          row.add_to_cart > 0)
+      )
     }
 
     for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-      const batch = rows.slice(i, i + BATCH_SIZE).map(mapRow)
-        .filter(row =>
-          !excludedCampaignIds.has(row.campaign_id)
-          && (row.spend > 0
-          || row.impressions > 0
-          || row.clicks > 0
-          || row.conversions > 0
-          || row.landing_page_views > 0
-          || row.initiate_checkout > 0
-          || row.add_to_cart > 0)
-        )
-
+      const slice = rows.slice(i, i + BATCH_SIZE)
+      const withDims = breakdown || schemaHasBreakdownDims === true
+      let batch = slice.map(row => mapRow(row, withDims)).filter(isActiveRow)
       if (batch.length === 0) continue
 
-      const { error } = await supabase
+      let { error } = await supabase
         .from('ad_insights_cache')
-        .upsert(batch, { onConflict: 'ad_account_id,campaign_id,ad_set_id,ad_id,insight_level,date' })
+        .upsert(batch, { onConflict: withDims ? BREAKDOWN_CONFLICT : AGGREGATE_CONFLICT })
+
+      // Pós-migration: unique antiga não existe mais; retry com dimensões.
+      if (
+        error &&
+        !withDims &&
+        /no unique or exclusion constraint|42P10/i.test(error.message)
+      ) {
+        schemaHasBreakdownDims = true
+        batch = slice.map(row => mapRow(row, true)).filter(isActiveRow)
+        ;({ error } = await supabase
+          .from('ad_insights_cache')
+          .upsert(batch, { onConflict: BREAKDOWN_CONFLICT }))
+      }
 
       if (error) {
-        errors.push(`Insights batch (${level}): ${error.message}`)
+        if (
+          breakdown &&
+          /column .* does not exist|Could not find the .* column|schema cache/i.test(
+            error.message
+          )
+        ) {
+          breakdownsState = 'schema_missing'
+          console.warn(
+            '[Meta Sync] Breakdowns habilitados mas migration de ad_insights_cache ainda não aplicada — pulando breakdowns.'
+          )
+          return
+        }
+        errors.push(`Insights batch (${level}${breakdown ? ' breakdown' : ''}): ${error.message}`)
       } else {
+        if (withDims) schemaHasBreakdownDims = true
         totalRowsSynced += batch.length
       }
     }
   }
 
-  // 4. Campaign-level insights (paginated)
-  const { allData: campaignInsightsData, header: cih } = await fetchAllPages(
-    `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking&level=campaign&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
-  )
-  totalApiCalls++
-  rateLimitHeader = cih
+  async function fetchInsights(
+    level: string,
+    fields: string,
+    prefix: string,
+    breakdowns?: string
+  ): Promise<any[]> {
+    const breakdownParam = breakdowns
+      ? `&breakdowns=${encodeURIComponent(breakdowns)}`
+      : ''
+    const { allData, header, pages } = await fetchAllPages(
+      `${GRAPH_API}/act_${adAccountId}/insights?fields=${fields}&level=${level}&time_increment=1&time_range=${timeRange}${attributionParam}${breakdownParam}&limit=500&access_token=${accessToken}`,
+      prefix
+    )
+    totalApiCalls += pages
+    rateLimitHeader = header
+    return allData
+  }
 
+  // 4-6. Insights por nível, janela incremental/full + atribuição explícita
+  // (action_attribution_windows=7d_click,1d_view — não mais o default da conta).
+  const campaignInsightsData = await fetchInsights(
+    'campaign',
+    'campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking',
+    'Campaign insights'
+  )
   if (campaignInsightsData.length > 0) {
     await upsertInsights(campaignInsightsData, 'campaign')
   }
 
-  // 5. Ad Set-level insights (paginated)
-  const { allData: adsetInsightsData, header: aih } = await fetchAllPages(
-    `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,adset_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=adset&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
+  const adsetInsightsData = await fetchInsights(
+    'adset',
+    'campaign_id,adset_id,adset_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+    'AdSet insights'
   )
-  totalApiCalls++
-  rateLimitHeader = aih
-
   if (adsetInsightsData.length > 0) {
     await upsertInsights(adsetInsightsData, 'adset')
   }
 
-  // 6. Ad-level insights (paginated)
-  const { allData: adInsightsData, header: adi } = await fetchAllPages(
-    `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=ad&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
+  const adInsightsData = await fetchInsights(
+    'ad',
+    'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+    'Ad insights'
   )
-  totalApiCalls++
-  rateLimitHeader = adi
-
   if (adInsightsData.length > 0) {
     await upsertInsights(adInsightsData, 'ad')
   }
 
-  return { totalApiCalls, totalRowsSynced, errors, rateLimitHeader }
+  // 7. Breakdowns placement/device (nível anúncio; rollup por campanha é
+  // possível a partir daí). Desligado por default até a migration
+  // 20261210002 ser aplicada em produção e a flag ser ligada.
+  if (process.env.META_SYNC_BREAKDOWNS_ENABLED === 'true') {
+    breakdownsState = 'synced'
+    const placementData = await fetchInsights(
+      'ad',
+      'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+      'Placement breakdown insights',
+      'publisher_platform,platform_position'
+    )
+    if (placementData.length > 0) {
+      await upsertInsights(placementData, 'ad', true)
+    }
+    if ((breakdownsState as SyncResult['breakdowns']) !== 'schema_missing') {
+      const deviceData = await fetchInsights(
+        'ad',
+        'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+        'Device breakdown insights',
+        'impression_device'
+      )
+      if (deviceData.length > 0) {
+        await upsertInsights(deviceData, 'ad', true)
+      }
+    }
+  }
+
+  return buildResult()
+  } catch (err) {
+    if (err instanceof MetaTokenInvalidError) {
+      await recordTokenInvalidAlert()
+      return buildResult()
+    }
+    throw err
   } finally {
     // CORREÇÃO W9 (auditoria tracking): libera o advisory lock ao final do sync
     // (sucesso ou erro). Setamos sync_lock_until = NULL para permitir próximos syncs.
