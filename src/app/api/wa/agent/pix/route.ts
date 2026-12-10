@@ -347,7 +347,7 @@ async function handleStaticPix(
   try {
     qr = await createStaticPixQrCode({
       addressKey,
-      description: `${plan.product.name} - ${plan.name}`,
+      description: plan.product.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 25),
       value: amount,
       format: 'ALL',
       expirationSeconds: WA_STATIC_PIX_EXPIRATION_SECONDS,
