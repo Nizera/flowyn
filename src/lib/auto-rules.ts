@@ -3,6 +3,7 @@ import { getDecryptedToken } from '@/lib/meta-oauth'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import crypto from 'crypto'
 import { GRAPH_API } from '@/lib/meta-graph-api'
+import { isAggregatedInsightRow } from '@/lib/dashboard-metrics'
 
 const PRIVATE_IP_RE = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+|0\.\d+\.\d+\.\d+|169\.254\.\d+\.\d+|::1|fc[0-9a-f]{2}:|fd[0-9a-f]{2}:|fe80:)/i
 
@@ -121,12 +122,13 @@ function getOperatorLabel(op: RuleOperator): string {
 
 function getMetricLabel(metric: RuleMetric): string {
   const labels: Record<RuleMetric, string> = {
-    roas: 'ROAS',
+    roas: 'ROAS (Meta)',
     spend: 'Gasto',
-    cpa: 'CPA',
-    ctr: 'CTR',
-    cpc: 'CPC',
-    conversions: 'Conversoes',
+    cpa: 'CPA (Meta)',
+    // clicks do cache são cliques (todos) da Meta, não cliques no link.
+    ctr: 'CTR (todos)',
+    cpc: 'CPC (todos)',
+    conversions: 'Compras (Meta)',
     purchase_value: 'Valor de Vendas',
     impressions: 'Impressoes',
     cpm: 'CPM',
@@ -172,11 +174,14 @@ export async function fetchEntityInsights(
     .gte('date', since.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }))
     .lte('date', until.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }))
 
-  if (!rows || rows.length === 0) {
+  // Só linhas agregadas: linhas de breakdown (placement/device) somadas
+  // junto triplicariam gasto/impressões da entidade.
+  const aggregatedRows = (rows || []).filter(isAggregatedInsightRow)
+  if (aggregatedRows.length === 0) {
     return { spend: 0, impressions: 0, clicks: 0, conversions: 0, conversion_value: 0, purchase_value: 0, purchase_count: 0, cpc: 0, cpm: 0, ctr: 0 }
   }
 
-  const totals = rows.reduce(
+  const totals = aggregatedRows.reduce(
     (acc, r) => ({
       spend: acc.spend + (Number(r.spend) || 0),
       impressions: acc.impressions + (Number(r.impressions) || 0),
@@ -399,7 +404,7 @@ export interface EvaluateResult {
   actualValue: number
   threshold: number
   action: RuleAction
-  actionResult: 'success' | 'error' | 'skipped_cooldown' | 'skipped_not_met'
+  actionResult: 'success' | 'error' | 'skipped_cooldown' | 'skipped_not_met' | 'skipped_no_data'
   actionError?: string
 }
 
@@ -418,6 +423,24 @@ export async function evaluateRule(
 
   for (const entityId of entities) {
     const insights = await fetchEntityInsights(supabase, rule.ad_account_id, rule.entity_level, entityId, rule.condition_period)
+    // Sem gasto e sem impressões no período = sem dados (sync atrasado,
+    // entidade nova/pausada), não métrica zero: não avaliar nem disparar
+    // (ex.: "ROAS < 1" pausaria campanha que nem rodou).
+    if (insights.spend === 0 && insights.impressions === 0) {
+      results.push({
+        ruleId: rule.id,
+        ruleName: rule.name,
+        entityId,
+        entityName: await getEntityName(supabase, rule.entity_level, entityId, rule.ad_account_id),
+        conditionMet: false,
+        metric: rule.condition_metric,
+        actualValue: 0,
+        threshold: rule.condition_value,
+        action: rule.action_type,
+        actionResult: 'skipped_no_data',
+      })
+      continue
+    }
     const actualValue = computeMetric(insights, rule.condition_metric)
     const conditionMet = evaluateCondition(actualValue, rule.condition_operator, rule.condition_value)
 

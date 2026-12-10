@@ -244,9 +244,11 @@ export default function ReferralsPage() {
                             ? 'bg-amber-50 text-amber-700'
                             : c.status === 'withdrawing'
                               ? 'bg-sky-50 text-sky-700'
-                              : 'bg-red-50 text-red-700'
+                              : c.status === 'cancelled'
+                                ? 'bg-red-50 text-red-700'
+                                : 'bg-surface text-muted'
                       }`}>
-                        {c.status === 'paid' ? 'Pago' : c.status === 'split' ? 'Split' : c.status === 'pending' ? 'Pendente' : c.status === 'withdrawing' ? 'Saque em andamento' : 'Cancelado'}
+                        {c.status === 'paid' ? 'Pago' : c.status === 'split' ? 'Split' : c.status === 'pending' ? 'Pendente' : c.status === 'withdrawing' ? 'Saque em andamento' : c.status === 'cancelled' ? 'Cancelado' : 'Outro'}
                       </span>
                     </td>
                   </tr>

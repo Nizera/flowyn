@@ -7,18 +7,21 @@ function todayBr(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
 }
 
-function formatBr(d: Date): string {
-  return d.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+// Aritmética sobre YYYY-MM-DD (meio-dia UTC) para não deslocar por fuso.
+// "Últimos N dias" é inclusivo: N dias terminando hoje (início = hoje − (N−1)).
+function addDays(dateStr: string, delta: number): string {
+  const d = new Date(`${dateStr}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + delta)
+  return d.toISOString().slice(0, 10)
 }
 
 function getDefaultDateRange() {
-  const now = new Date()
-  const from = new Date(now.getTime() - 7 * 86400000)
-  return { from: formatBr(from), to: todayBr() }
+  const today = todayBr()
+  return { from: addDays(today, -6), to: today }
 }
 
 const DATE_PRESETS = [
-  { label: 'Hoje', days: 0 },
+  { label: 'Hoje', days: 1 },
   { label: 'Últimos 7 dias', days: 7 },
   { label: 'Últimos 14 dias', days: 14 },
   { label: 'Últimos 30 dias', days: 30 },
@@ -36,21 +39,17 @@ function formatDateRange(from: string, to: string) {
 }
 
 function applyDatePreset(preset: typeof DATE_PRESETS[number]): { from: string; to: string } {
-  const now = new Date()
-  let from: Date
+  const today = todayBr()
   if (preset.days === 'month') {
-    from = new Date(now.getFullYear(), now.getMonth(), 1)
-  } else if (preset.days === 'lastmonth') {
-    from = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-    const to = new Date(now.getFullYear(), now.getMonth(), 0)
-    return { from: formatBr(from), to: formatBr(to) }
-  } else if (preset.days === 0) {
-    const today = todayBr()
-    return { from: today, to: today }
-  } else {
-    from = new Date(now.getTime() - (preset.days as number) * 86400000)
+    return { from: `${today.slice(0, 7)}-01`, to: today }
   }
-  return { from: formatBr(from), to: todayBr() }
+  if (preset.days === 'lastmonth') {
+    const firstOfThisMonth = `${today.slice(0, 7)}-01`
+    const lastOfLastMonth = addDays(firstOfThisMonth, -1)
+    return { from: `${lastOfLastMonth.slice(0, 7)}-01`, to: lastOfLastMonth }
+  }
+  // Inclusivo: "Últimos 7 dias" = hoje e os 6 anteriores.
+  return { from: addDays(today, -((preset.days as number) - 1)), to: today }
 }
 
 type CampaignOption = { campaign_id: string; name: string }
@@ -153,7 +152,7 @@ export function DashboardFilters({
                 <input
                   type="date"
                   value={dateRange.from}
-                  onChange={e => onDateRangeChange({ ...dateRange, from: e.target.value })}
+                  onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, from: e.target.value }) }}
                   className="w-full px-2.5 py-2 text-[13px] border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 bg-background text-foreground [color-scheme:dark]"
                 />
               </div>
@@ -162,7 +161,7 @@ export function DashboardFilters({
                 <input
                   type="date"
                   value={dateRange.to}
-                  onChange={e => onDateRangeChange({ ...dateRange, to: e.target.value })}
+                  onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, to: e.target.value }) }}
                   className="w-full px-2.5 py-2 text-[13px] border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 bg-background text-foreground [color-scheme:dark]"
                 />
               </div>

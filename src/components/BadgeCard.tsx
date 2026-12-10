@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { Target, Star, Award, Medal, Trophy, Crown, Gem, TrendingUp, ChevronRight } from 'lucide-react'
 
@@ -32,8 +32,9 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
 }
 
 function formatCompact(value: number) {
-  if (value >= 1_000_000) return `R$ ${(value / 1_000_000).toFixed(1)}M`
-  if (value >= 1_000) return `R$ ${(value / 1_000).toFixed(0)}k`
+  // 1 casa decimal com vírgula: 1.499 → R$ 1,5k (não R$ 1k)
+  if (value >= 1_000_000) return `R$ ${(value / 1_000_000).toFixed(1).replace('.', ',')}M`
+  if (value >= 1_000) return `R$ ${(value / 1_000).toFixed(1).replace('.', ',')}k`
   return `R$ ${value.toFixed(0)}`
 }
 
@@ -44,29 +45,44 @@ export function BadgeCard({ totalSales: initialSales }: BadgeCardProps) {
     next_badge: BadgeReward | null
     badges: BadgeReward[]
   } | null>(null)
-  const [loading, setLoading] = useState(!initialSales)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  void initialSales
 
-  useEffect(() => {
-    if (initialSales) {
-      // Se tiver totalSales, buscar dados completos
-      fetch('/api/goals')
-        .then(res => res.json())
-        .then(setData)
-        .catch(() => {})
-        .finally(() => setLoading(false))
-    } else {
-      fetch('/api/goals')
-        .then(res => res.json())
-        .then(setData)
-        .catch(() => {})
-        .finally(() => setLoading(false))
-    }
-  }, [initialSales])
+  const load = useCallback(() => {
+    setLoading(true)
+    setError(null)
+    fetch('/api/goals')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        const json = await res.json()
+        if (typeof json?.total_sales !== 'number') throw new Error('Resposta inválida')
+        setData(json)
+      })
+      .catch(() => setError('Falha ao carregar a meta de vendas.'))
+      .finally(() => setLoading(false))
+  }, [])
 
-  if (loading || !data) {
+  useEffect(() => { load() }, [load])
+
+  if (loading && !data) {
     return (
       <div className="bg-card rounded-2xl p-5 border border-border shadow-sm h-full flex items-center justify-center min-h-[200px]">
         <div className="w-8 h-8 border-3 border-orange-200 border-t-orange-500 rounded-full animate-spin" />
+      </div>
+    )
+  }
+
+  if (error || !data) {
+    return (
+      <div className="bg-card rounded-2xl p-5 border border-border shadow-sm h-full flex flex-col items-center justify-center gap-3 min-h-[200px] text-center">
+        <p className="text-xs font-semibold text-muted">{error || 'Meta de vendas indisponível.'}</p>
+        <button
+          onClick={load}
+          className="text-xs font-bold text-primary hover:underline"
+        >
+          Tentar novamente
+        </button>
       </div>
     )
   }
@@ -75,10 +91,14 @@ export function BadgeCard({ totalSales: initialSales }: BadgeCardProps) {
   const currentBadge = data.current_badge
   const nextBadge = data.next_badge
 
-  // Calcular progresso para próximo badge
-  const progressPct = nextBadge
-    ? Math.min(((totalSales - (currentBadge?.min_sales || 0)) / (nextBadge.min_sales - (currentBadge?.min_sales || 0))) * 100, 100)
-    : 100
+  // Progresso para o próximo badge, clamp 0–100 e sem divisão por zero
+  const progressBase = currentBadge?.min_sales || 0
+  const progressRange = nextBadge ? nextBadge.min_sales - progressBase : 0
+  const progressPct = !nextBadge
+    ? 100
+    : progressRange <= 0
+      ? (totalSales >= nextBadge.min_sales ? 100 : 0)
+      : Math.min(100, Math.max(0, ((totalSales - progressBase) / progressRange) * 100))
 
   const BadgeIcon = currentBadge
     ? ICON_MAP[currentBadge.icon_name] || Target

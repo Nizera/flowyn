@@ -28,6 +28,7 @@ interface CampaignItem {
   campaign_id: string
   name: string
   status: string
+  effective_status?: string | null
   objective?: string
   daily_budget?: string | number
   lifetime_budget?: string | number
@@ -38,6 +39,7 @@ interface AdSetItem {
   ad_set_id: string
   name: string
   status: string
+  effective_status?: string | null
   daily_budget?: string | number
   lifetime_budget?: string | number
   insights: Insights
@@ -47,6 +49,7 @@ interface AdItem {
   ad_id: string
   name: string
   status: string
+  effective_status?: string | null
   insights: Insights
 }
 
@@ -97,14 +100,15 @@ function todayBr(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
 }
 
-function formatBr(d: Date): string {
-  return d.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+function addDaysBr(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10)
 }
 
 function getDefaultDateRange() {
-  const now = new Date()
-  const from = new Date(now.getTime() - 30 * 86400000)
-  return { from: formatBr(from), to: todayBr() }
+  // Últimos 30 dias inclusivos: hoje − 29 (America/Sao_Paulo).
+  const to = todayBr()
+  return { from: addDaysBr(to, -29), to }
 }
 
 const DATE_PRESETS = [
@@ -126,6 +130,7 @@ export default function CampaignManagementPageInner() {
   const [tab, setTab] = useState<TabType>(initialTab)
   const [data, setData] = useState<CampaignData>({ campaigns: [], ad_sets: [], ads: [] })
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [isSyncing, setIsSyncing] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [selectedCampaignFilter, setSelectedCampaignFilter] = useState<Set<string>>(new Set())
@@ -135,7 +140,6 @@ export default function CampaignManagementPageInner() {
   const [dateRange, setDateRange] = useState(getDefaultDateRange)
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [showColumnMenu, setShowColumnMenu] = useState(false)
-  const [showGroupMenu, setShowGroupMenu] = useState(false)
   const [showDuplicateModal, setShowDuplicateModal] = useState(false)
   const [duplicateTarget, setDuplicateTarget] = useState('')
   const [duplicateNameSuffix, setDuplicateNameSuffix] = useState('')
@@ -188,20 +192,20 @@ export default function CampaignManagementPageInner() {
   const COLUMN_LABELS: Record<string, string> = {
     spend: 'Gasto',
     budget: 'Orcamento',
-    reach: 'Alcance',
+    reach: 'Alcance (soma diária)',
     impressions: 'Impressoes',
-    clicks: 'Cliques',
-    ctr: 'CTR',
-    cpc: 'CPC',
+    clicks: 'Cliques (todos)',
+    ctr: 'CTR (todos)',
+    cpc: 'CPC (todos)',
     cpm: 'CPM',
     landingPageViews: 'Visitas LP',
-    cpv: 'CPV',
+    cpv: 'Custo/Visita LP',
     initiateCheckout: 'Init. Checkout',
-    cpi: 'CPI',
-    conversions: 'Conversoes',
-    cpa: 'CPA',
-    conversionValue: 'Valor Conv.',
-    roas: 'ROAS',
+    cpi: 'Custo/Checkout',
+    conversions: 'Compras (Meta)',
+    cpa: 'CPA (Meta)',
+    conversionValue: 'Valor compras (Meta)',
+    roas: 'ROAS (Meta)',
   }
 
   const [columnOrder, setColumnOrder] = useState<string[]>(DEFAULT_COLUMN_ORDER)
@@ -217,10 +221,25 @@ export default function CampaignManagementPageInner() {
 
   const fetchData = useCallback(async () => {
     setLoading(true)
-    const res = await fetch(`/api/meta-ads/campaigns/db?ad_account_id=${accountId}&date_from=${dateRange.from}&date_to=${dateRange.to}`)
-    const json = await res.json()
-    setData(json)
-    setLoading(false)
+    setLoadError(null)
+    try {
+      const res = await fetch(`/api/meta-ads/campaigns/db?ad_account_id=${accountId}&date_from=${dateRange.from}&date_to=${dateRange.to}`)
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok || json.error) {
+        throw new Error(json.error || `Erro ${res.status} ao carregar campanhas`)
+      }
+      setData({
+        campaigns: json.campaigns || [],
+        ad_sets: json.ad_sets || [],
+        ads: json.ads || [],
+      })
+    } catch (err) {
+      // Erro vira estado de erro com retry — nunca quebra a tela nem
+      // finge lista vazia.
+      setLoadError(err instanceof Error ? err.message : 'Erro ao carregar campanhas')
+    } finally {
+      setLoading(false)
+    }
   }, [accountId, dateRange])
 
   async function handleSync() {
@@ -416,20 +435,17 @@ export default function CampaignManagementPageInner() {
   }
 
   function applyDatePreset(preset: typeof DATE_PRESETS[number]) {
-    const now = new Date()
-    let from: Date
+    const today = todayBr()
     if (preset.days === 'month') {
-      from = new Date(now.getFullYear(), now.getMonth(), 1)
+      setDateRange({ from: today.slice(0, 8) + '01', to: today })
     } else if (preset.days === 'lastmonth') {
-      from = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-      const to = new Date(now.getFullYear(), now.getMonth(), 0)
-      setDateRange({ from: formatBr(from), to: formatBr(to) })
-      setShowDatePicker(false)
-      return
+      const firstOfThisMonth = today.slice(0, 8) + '01'
+      const lastOfPrevMonth = addDaysBr(firstOfThisMonth, -1)
+      setDateRange({ from: lastOfPrevMonth.slice(0, 8) + '01', to: lastOfPrevMonth })
     } else {
-      from = new Date(now.getTime() - (preset.days as number) * 86400000)
+      // N dias inclusivos: hoje − (N−1).
+      setDateRange({ from: addDaysBr(today, -(preset.days as number) + 1), to: today })
     }
-    setDateRange({ from: formatBr(from), to: todayBr() })
     setShowDatePicker(false)
   }
 
@@ -523,13 +539,14 @@ export default function CampaignManagementPageInner() {
     return acc
   }, { spend: 0, reach: 0, impressions: 0, clicks: 0, conversions: 0, conversion_value: 0, landing_page_views: 0, initiate_checkout: 0 })
 
-  const subCtr = subtotal.impressions > 0 ? (subtotal.clicks / subtotal.impressions) * 100 : 0
-  const subCpc = subtotal.clicks > 0 ? subtotal.spend / subtotal.clicks : 0
-  const subCpm = subtotal.impressions > 0 ? (subtotal.spend / subtotal.impressions) * 1000 : 0
-  const subCpv = subtotal.landing_page_views > 0 ? subtotal.spend / subtotal.landing_page_views : 0
-  const subCpi = subtotal.initiate_checkout > 0 ? subtotal.spend / subtotal.initiate_checkout : 0
-  const subCpa = subtotal.conversions > 0 ? subtotal.spend / subtotal.conversions : 0
-  const subRoas = subtotal.spend > 0 ? subtotal.conversion_value / subtotal.spend : 0
+  // Razão sem denominador é null → "—" no Total, igual às linhas.
+  const subCtr = subtotal.impressions > 0 ? (subtotal.clicks / subtotal.impressions) * 100 : null
+  const subCpc = subtotal.clicks > 0 ? subtotal.spend / subtotal.clicks : null
+  const subCpm = subtotal.impressions > 0 ? (subtotal.spend / subtotal.impressions) * 1000 : null
+  const subCpv = subtotal.landing_page_views > 0 ? subtotal.spend / subtotal.landing_page_views : null
+  const subCpi = subtotal.initiate_checkout > 0 ? subtotal.spend / subtotal.initiate_checkout : null
+  const subCpa = subtotal.conversions > 0 ? subtotal.spend / subtotal.conversions : null
+  const subRoas = subtotal.spend > 0 ? subtotal.conversion_value / subtotal.spend : null
 
   const isMetricVisible = (key: string) => {
     if (key === 'spend') return true
@@ -626,29 +643,29 @@ export default function CampaignManagementPageInner() {
       case 'clicks':
         return <span className="font-semibold">{subtotal.clicks.toLocaleString('pt-BR')}</span>
       case 'ctr':
-        return <span className="font-semibold">{subCtr.toFixed(2)}%</span>
+        return <span className="font-semibold">{subCtr === null ? '—' : `${subCtr.toFixed(2)}%`}</span>
       case 'cpc':
-        return <span className="font-semibold">R$ {subCpc.toFixed(2)}</span>
+        return <span className="font-semibold">{subCpc === null ? '—' : `R$ ${subCpc.toFixed(2)}`}</span>
       case 'cpm':
-        return <span className="font-semibold">R$ {subCpm.toFixed(2)}</span>
+        return <span className="font-semibold">{subCpm === null ? '—' : `R$ ${subCpm.toFixed(2)}`}</span>
       case 'landingPageViews':
         return <span className="font-semibold">{subtotal.landing_page_views.toLocaleString('pt-BR')}</span>
       case 'cpv':
-        return <span className="font-semibold">R$ {subCpv.toFixed(2)}</span>
+        return <span className="font-semibold">{subCpv === null ? '—' : `R$ ${subCpv.toFixed(2)}`}</span>
       case 'initiateCheckout':
         return <span className="font-semibold">{subtotal.initiate_checkout.toLocaleString('pt-BR')}</span>
       case 'cpi':
-        return <span className="font-semibold">R$ {subCpi.toFixed(2)}</span>
+        return <span className="font-semibold">{subCpi === null ? '—' : `R$ ${subCpi.toFixed(2)}`}</span>
       case 'conversions':
         return <span className="font-semibold">{subtotal.conversions.toLocaleString('pt-BR')}</span>
       case 'cpa':
-        return <span className="font-semibold">R$ {subCpa.toFixed(2)}</span>
+        return <span className="font-semibold">{subCpa === null ? '—' : `R$ ${subCpa.toFixed(2)}`}</span>
       case 'conversionValue':
         return <span className="font-bold text-emerald-600">{formatBRL(subtotal.conversion_value)}</span>
       case 'roas':
         return (
-          <span className={`font-bold ${subRoas >= 1 ? 'text-emerald-600' : subRoas > 0 ? 'text-amber-600' : 'text-muted'}`}>
-            {subRoas.toFixed(2)}x
+          <span className={`font-bold ${subRoas !== null && subRoas >= 1 ? 'text-emerald-600' : subRoas !== null && subRoas > 0 ? 'text-amber-600' : 'text-muted'}`}>
+            {subRoas === null ? '—' : `${subRoas.toFixed(2)}x`}
           </span>
         )
       default:
@@ -758,7 +775,7 @@ export default function CampaignManagementPageInner() {
           <div className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 sm:mx-0 sm:flex-wrap sm:px-0">
             {/* Colunas */}
             <div className="relative">
-              <button onClick={() => { setShowColumnMenu(!showColumnMenu); setShowGroupMenu(false); setShowDatePicker(false) }}
+              <button onClick={() => { setShowColumnMenu(!showColumnMenu); setShowDatePicker(false) }}
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-surface transition-colors">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" /></svg>
                 Colunas
@@ -768,20 +785,20 @@ export default function CampaignManagementPageInner() {
                 <div className="absolute top-full left-0 mt-1 w-56 bg-card border border-border rounded-xl shadow-lg z-50 py-1">
                   {[
                     { key: 'budget' as const, label: 'Orcamento' },
-                    { key: 'reach' as const, label: 'Alcance' },
+                    { key: 'reach' as const, label: 'Alcance (soma diária)' },
                     { key: 'impressions' as const, label: 'Impressoes' },
-                    { key: 'clicks' as const, label: 'Cliques' },
-                    { key: 'ctr' as const, label: 'CTR' },
-                    { key: 'cpc' as const, label: 'CPC' },
+                    { key: 'clicks' as const, label: 'Cliques (todos)' },
+                    { key: 'ctr' as const, label: 'CTR (todos)' },
+                    { key: 'cpc' as const, label: 'CPC (todos)' },
                     { key: 'cpm' as const, label: 'CPM' },
                     { key: 'landingPageViews' as const, label: 'Visitas LP' },
-                    { key: 'cpv' as const, label: 'CPV' },
+                    { key: 'cpv' as const, label: 'Custo/Visita LP' },
                     { key: 'initiateCheckout' as const, label: 'Init. Checkout' },
-                    { key: 'cpi' as const, label: 'CPI' },
-                    { key: 'conversions' as const, label: 'Conversoes' },
-                    { key: 'cpa' as const, label: 'CPA' },
-                    { key: 'conversionValue' as const, label: 'Valor Conv.' },
-                    { key: 'roas' as const, label: 'ROAS' },
+                    { key: 'cpi' as const, label: 'Custo/Checkout' },
+                    { key: 'conversions' as const, label: 'Compras (Meta)' },
+                    { key: 'cpa' as const, label: 'CPA (Meta)' },
+                    { key: 'conversionValue' as const, label: 'Valor compras (Meta)' },
+                    { key: 'roas' as const, label: 'ROAS (Meta)' },
                   ].map(col => (
                     <button key={col.key} onClick={() => toggleColumn(col.key)}
                       className="flex items-center gap-2 w-full px-3 py-2 text-sm text-foreground hover:bg-surface">
@@ -804,38 +821,11 @@ export default function CampaignManagementPageInner() {
               )}
             </div>
 
-            {/* Detalhamento */}
-            <button className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-surface transition-colors">
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" /></svg>
-              Detalhamento
-              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-            </button>
-
-            {/* Agrupamento */}
-            <div className="relative">
-              <button onClick={() => { setShowGroupMenu(!showGroupMenu); setShowColumnMenu(false); setShowDatePicker(false) }}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-surface transition-colors">
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" /></svg>
-                Agrupamento
-                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-              </button>
-              {showGroupMenu && (
-                <div className="absolute top-full left-0 mt-1 w-48 bg-card border border-border rounded-xl shadow-lg z-50 py-1">
-                  {['Nenhum', 'Campanha', 'Conjunto de anuncio', 'Anuncio'].map(g => (
-                    <button key={g} onClick={() => setShowGroupMenu(false)}
-                      className="w-full px-3 py-2 text-sm text-left text-foreground hover:bg-surface">
-                      {g}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div className="h-5 w-px bg-surface mx-1" />
 
             {/* Date Picker */}
             <div className="relative">
-              <button onClick={() => { setShowDatePicker(!showDatePicker); setShowColumnMenu(false); setShowGroupMenu(false) }}
+              <button onClick={() => { setShowDatePicker(!showDatePicker); setShowColumnMenu(false) }}
                 className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-surface transition-colors">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
                 {formatDateRange()}
@@ -921,7 +911,16 @@ export default function CampaignManagementPageInner() {
 
       {/* Table */}
       <div className="max-w-[1600px] mx-auto">
-        {loading ? (
+        {loadError && !loading ? (
+          <div className="flex flex-col items-center justify-center py-20 text-muted">
+            <p className="text-sm font-semibold text-red-600">Erro ao carregar campanhas</p>
+            <p className="text-xs mt-1">{loadError}</p>
+            <button onClick={fetchData}
+              className="mt-4 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 transition-colors">
+              Tentar novamente
+            </button>
+          </div>
+        ) : loading ? (
           <div className="flex items-center justify-center py-20">
             <div className="flex items-center gap-3 text-muted">
               <svg className="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
@@ -1004,7 +1003,7 @@ export default function CampaignManagementPageInner() {
                               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                             </svg>
                           ) : (
-                            <StatusBadge status={item.status} />
+                            <StatusBadge status={item.effective_status || item.status} />
                           )}
                         </button>
                       </td>
@@ -1087,7 +1086,7 @@ export default function CampaignManagementPageInner() {
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                               </svg>
                             ) : (
-                              <StatusBadge status={item.status} />
+                              <StatusBadge status={item.effective_status || item.status} />
                             )}
                           </button>
                         </div>
@@ -1097,11 +1096,11 @@ export default function CampaignManagementPageInner() {
                             <p className="font-semibold text-foreground">{formatBRL(ins.spend)}</p>
                           </div>
                           <div>
-                            <p className="text-muted">Cliques</p>
+                            <p className="text-muted">Cliques (todos)</p>
                             <p className="font-semibold text-foreground">{ins.clicks.toLocaleString('pt-BR')}</p>
                           </div>
                           <div>
-                            <p className="text-muted">CTR</p>
+                            <p className="text-muted">CTR (todos)</p>
                             <p className="font-semibold text-foreground">{ctr > 0 ? `${ctr.toFixed(2)}%` : '—'}</p>
                           </div>
                           <div>
@@ -1109,11 +1108,11 @@ export default function CampaignManagementPageInner() {
                             <p className="font-semibold text-foreground">{ins.impressions.toLocaleString('pt-BR')}</p>
                           </div>
                           <div>
-                            <p className="text-muted">Conv.</p>
+                            <p className="text-muted">Compras (Meta)</p>
                             <p className="font-semibold text-emerald-600">{ins.conversions}</p>
                           </div>
                           <div>
-                            <p className="text-muted">ROAS</p>
+                            <p className="text-muted">ROAS (Meta)</p>
                             <p className={`font-semibold ${roas >= 1 ? 'text-emerald-600' : roas > 0 ? 'text-amber-600' : 'text-muted'}`}>
                               {roas > 0 ? `${roas.toFixed(2)}x` : '—'}
                             </p>
@@ -1144,25 +1143,25 @@ export default function CampaignManagementPageInner() {
                       <p className="font-bold text-foreground">{formatBRL(subtotal.spend)}</p>
                     </div>
                     <div>
-                      <p className="text-muted">Cliques</p>
+                      <p className="text-muted">Cliques (todos)</p>
                       <p className="font-bold text-foreground">{subtotal.clicks.toLocaleString('pt-BR')}</p>
                     </div>
                     <div>
-                      <p className="text-muted">CTR</p>
-                      <p className="font-bold text-foreground">{subCtr.toFixed(2)}%</p>
+                      <p className="text-muted">CTR (todos)</p>
+                      <p className="font-bold text-foreground">{subCtr === null ? '—' : `${subCtr.toFixed(2)}%`}</p>
                     </div>
                     <div>
-                      <p className="text-muted">Conv.</p>
+                      <p className="text-muted">Compras (Meta)</p>
                       <p className="font-bold text-emerald-600">{subtotal.conversions}</p>
                     </div>
                     <div>
-                      <p className="text-muted">ROAS</p>
-                      <p className={`font-bold ${subRoas >= 1 ? 'text-emerald-600' : subRoas > 0 ? 'text-amber-600' : 'text-muted'}`}>
-                        {subRoas > 0 ? `${subRoas.toFixed(2)}x` : '—'}
+                      <p className="text-muted">ROAS (Meta)</p>
+                      <p className={`font-bold ${subRoas !== null && subRoas >= 1 ? 'text-emerald-600' : subRoas !== null && subRoas > 0 ? 'text-amber-600' : 'text-muted'}`}>
+                        {subRoas !== null ? `${subRoas.toFixed(2)}x` : '—'}
                       </p>
                     </div>
                     <div>
-                      <p className="text-muted">Valor Conv.</p>
+                      <p className="text-muted">Valor compras (Meta)</p>
                       <p className="font-bold text-emerald-600">{formatBRL(subtotal.conversion_value)}</p>
                     </div>
                   </div>

@@ -37,7 +37,7 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
     }
 
     syncSize()
-    const ro = new ResizeObserver(syncSize)
+    const ro = new ResizeObserver(() => { syncSize(); draw() })
     ro.observe(canvas)
 
     // Parse hex color to rgb
@@ -51,38 +51,22 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
     }
 
     const rgb = hexToRgb(color)
-    const goUp = isPositive !== false
+    void isPositive
 
+    // Só desenha a série real recebida: sem dados (ou 1 ponto) não inventa
+    // curva, e sem blend de inclinação que distorça os valores.
     function getPoints(): number[] {
-      if (!data || data.length === 0) {
-        const pts: number[] = []
-        for (let i = 0; i < 30; i++) {
-          const t = i / 29
-          const base = goUp
-            ? 0.75 - t * 0.5 + Math.sin(t * Math.PI * 3) * 0.04
-            : 0.25 + t * 0.5 + Math.sin(t * Math.PI * 3) * 0.04
-          pts.push(base)
-        }
-        return pts
-      }
-
-      const max = Math.max(...data, 1)
-      const min = Math.min(...data, 0)
+      if (!data || data.length < 2) return []
+      const max = Math.max(...data)
+      const min = Math.min(...data)
       const range = max - min || 1
-
-      return data.map((v, i) => {
-        const norm = (v - min) / range
-        const t = i / (data.length - 1 || 1)
-        // Blend data with directional slope
-        const slope = goUp ? 0.75 - t * 0.5 : 0.25 + t * 0.5
-        return slope * 0.5 + (goUp ? 1 - norm : norm) * 0.5
-      })
+      return data.map(v => 1 - (v - min) / range)
     }
 
     const points = getPoints()
 
     function draw() {
-      if (!ctx || !canvas) return
+      if (!ctx || !canvas || points.length < 2) return
 
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       ctx.save()
@@ -97,13 +81,13 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
       ctx.beginPath()
       for (let i = 0; i < points.length; i++) {
         const x = pad + i * segW
-        const y = 2 + points[i] * drawH + Math.sin(time * 0.0015 + i * 0.3) * 1
+        const y = 2 + points[i] * drawH
 
         if (i === 0) {
           ctx.moveTo(x, y)
         } else {
           const prevX = pad + (i - 1) * segW
-          const prevY = 2 + points[i - 1] * drawH + Math.sin(time * 0.0015 + (i - 1) * 0.3) * 1
+          const prevY = 2 + points[i - 1] * drawH
           const cpx = (prevX + x) / 2
           ctx.bezierCurveTo(cpx, prevY, cpx, y, x, y)
         }
@@ -128,7 +112,7 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
       ctx.fill()
 
       // End dot
-      const endY = 2 + points[points.length - 1] * drawH + Math.sin(time * 0.0015 + (points.length - 1) * 0.3) * 1
+      const endY = 2 + points[points.length - 1] * drawH
       const pulseR = 2.5 + Math.sin(time * 0.005) * 1
 
       ctx.beginPath()
@@ -143,8 +127,7 @@ export function KpiSparkline({ data, color, isPositive }: KpiSparklineProps) {
 
       ctx.restore()
 
-      time += 16
-      animFrame = requestAnimationFrame(draw)
+      void time
     }
 
     animFrame = requestAnimationFrame(draw)

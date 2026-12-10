@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useMemo } from 'react'
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 
 interface TooltipEntry {
@@ -19,14 +19,6 @@ interface Props {
   data: DataPoint[]
   compact?: boolean
 }
-
-const PERIODS = [
-  { label: '7d', days: 7 },
-  { label: '14d', days: 14 },
-  { label: '30d', days: 30 },
-  { label: '90d', days: 90 },
-  { label: 'Ano', days: 365 },
-]
 
 import { currency } from '@/lib/format'
 
@@ -52,12 +44,12 @@ function CustomTooltip({ active, payload, label }: { active?: boolean; payload?:
           {(() => {
             const rev = (payload.find(p => p.dataKey === 'revenue')?.value as number) || 0
             const spd = (payload.find(p => p.dataKey === 'spend')?.value as number) || 0
-            const profit = rev - spd
+            const diff = rev - spd
             return (
               <div className="flex items-center justify-between gap-4">
-                <span className="text-muted font-semibold">Lucro:</span>
-                <span className={profit >= 0 ? 'text-emerald-600' : 'text-red-600'}>
-                  {currency(profit)}
+                <span className="text-muted font-semibold">Receita − gasto:</span>
+                <span className={diff >= 0 ? 'text-emerald-600' : 'text-red-600'}>
+                  {currency(diff)}
                 </span>
               </div>
             )
@@ -68,21 +60,15 @@ function CustomTooltip({ active, payload, label }: { active?: boolean; payload?:
   )
 }
 
+// Sem seletor próprio: o gráfico segue o período do dashboard (a série já
+// vem recortada e com zero-fill da API).
 export function RevenueSpendChart({ data, compact }: Props) {
-  const [selectedPeriod, setSelectedPeriod] = useState(30)
-
-  const filteredData = useMemo(() => {
-    if (!data?.length) return []
-    const cutoff = new Date()
-    cutoff.setDate(cutoff.getDate() - selectedPeriod)
-    cutoff.setHours(0, 0, 0, 0)
-    return data.filter(d => new Date(d.date + 'T12:00:00') >= cutoff)
-  }, [data, selectedPeriod])
+  const filteredData = data || []
 
   const { totalRevenue, totalSpend, roas } = useMemo(() => {
     const rev = filteredData.reduce((s, d) => s + (d.revenue || 0), 0)
     const spd = filteredData.reduce((s, d) => s + (d.spend || 0), 0)
-    return { totalRevenue: rev, totalSpend: spd, roas: spd > 0 ? rev / spd : 0 }
+    return { totalRevenue: rev, totalSpend: spd, roas: spd > 0 ? rev / spd : null }
   }, [filteredData])
 
   return (
@@ -91,21 +77,6 @@ export function RevenueSpendChart({ data, compact }: Props) {
         <div>
           <h4 className={`${compact ? 'text-sm' : 'text-base'} font-bold text-foreground`}>Receita vs Investimento</h4>
           {!compact && <p className="text-[11px] text-muted mt-0.5">Visão comparativa de fluxo de caixa e investimento em tráfego.</p>}
-        </div>
-        <div className="flex bg-surface rounded-lg p-1 border border-border/50">
-          {(compact ? PERIODS.slice(0, 3) : PERIODS).map(p => (
-            <button
-              key={p.days}
-              onClick={() => setSelectedPeriod(p.days)}
-              className={`px-2 ${compact ? 'px-1.5 text-[10px]' : 'px-3 text-xs'} py-1 rounded-md font-bold transition-all ${
-                selectedPeriod === p.days
-                  ? 'bg-card shadow-sm text-foreground border border-border/20'
-                  : 'text-muted hover:text-foreground'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -121,7 +92,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
           </div>
           <div>
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider">ROAS Médio</p>
-            <p className="text-sm sm:text-lg font-black text-emerald-600 mt-0.5">{roas.toFixed(1)}x</p>
+            <p className="text-sm sm:text-lg font-black text-emerald-600 mt-0.5">{roas === null ? '—' : `${roas.toFixed(2)}x`}</p>
           </div>
         </div>
       )}
@@ -130,11 +101,11 @@ export function RevenueSpendChart({ data, compact }: Props) {
         <div className="flex items-center gap-4 mb-4 text-[11px]">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#f97316]" />
-            <span className="font-semibold text-muted">Revenue</span>
+            <span className="font-semibold text-muted">Receita</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#475569]" />
-            <span className="font-semibold text-muted">Ad Spend</span>
+            <span className="font-semibold text-muted">Gasto</span>
           </div>
         </div>
       )}
@@ -166,7 +137,7 @@ export function RevenueSpendChart({ data, compact }: Props) {
                 dy={6}
               />
               <YAxis
-                tickFormatter={v => `R$${v}`}
+                tickFormatter={v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', notation: 'compact', maximumFractionDigits: 1 }).format(v)}
                 tick={{ fontSize: 10, fill: '#64748b', fontWeight: 600 }}
                 axisLine={false}
                 tickLine={false}

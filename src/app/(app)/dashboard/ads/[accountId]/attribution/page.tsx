@@ -13,9 +13,9 @@ type CampaignAttribution = {
   total_impressions: number
   total_reach: number
   total_leads: number
-  avg_cpc: number
-  avg_cpm: number
-  avg_ctr: number
+  avg_cpc: number | null
+  avg_cpm: number | null
+  avg_ctr: number | null
   attributed_orders: number
   attributed_revenue: number
   gross_profit: number
@@ -23,19 +23,23 @@ type CampaignAttribution = {
   total_taxes: number
   total_production_costs: number
   net_profit: number
-  roas: number
-  roi: number
+  roas: number | null
+  roi: number | null
 }
+
+type Bucket = { orders: number; gross_revenue: number; net_revenue: number }
 
 type AttributionResponse = {
   campaigns: CampaignAttribution[]
+  unattributed?: Bucket
+  whatsapp?: Bucket
   period: { start_date: string; end_date: string }
   summary: {
     total_spend: number
     total_revenue: number
     total_net_profit: number
     total_orders: number
-    overall_roas: number
+    overall_roas: number | null
   }
 }
 
@@ -64,8 +68,25 @@ function formatNumber(value: number) {
   return value.toLocaleString('pt-BR')
 }
 
-function formatPercent(value: number) {
-  return `${value.toFixed(2)}%`
+function formatPercent(value: number | null) {
+  return value === null ? '—' : `${value.toFixed(2)}%`
+}
+
+function formatRatio(value: number | null) {
+  return value === null ? '—' : `${value.toFixed(2)}x`
+}
+
+function formatBRLOrDash(value: number | null) {
+  return value === null ? '—' : formatBRL(value)
+}
+
+function todayBr(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+}
+
+function addDaysBr(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10)
 }
 
 export default function AttributionPage() {
@@ -76,14 +97,9 @@ export default function AttributionPage() {
   const [data, setData] = useState<AttributionResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [startDate, setStartDate] = useState(() => {
-    const d = new Date()
-    d.setDate(d.getDate() - 30)
-    return d.toISOString().split('T')[0]
-  })
-  const [endDate, setEndDate] = useState(() => {
-    return new Date().toISOString().split('T')[0]
-  })
+  // Default: últimos 30 dias inclusivos em America/Sao_Paulo.
+  const [endDate, setEndDate] = useState(todayBr)
+  const [startDate, setStartDate] = useState(() => addDaysBr(todayBr(), -29))
 
   // Cost config state
   const [costConfig, setCostConfig] = useState<CostConfig>({
@@ -112,10 +128,10 @@ export default function AttributionPage() {
         end_date: endDate,
       }),
     })
-      .then(res => res.json())
-      .then(data => {
-        if (data.error) {
-          setError(data.error)
+      .then(async res => {
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || data.error) {
+          setError(data.error || `Erro ${res.status} ao carregar atribuição`)
         } else {
           setData(data)
         }
@@ -239,7 +255,7 @@ export default function AttributionPage() {
           />
         </div>
         <button
-          onClick={fetchAttribution}
+          onClick={() => { fetchAttribution(); fetchUtmReport(utmDimension) }}
           disabled={loading}
           className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
         >
@@ -256,6 +272,12 @@ export default function AttributionPage() {
       {error && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-8 text-center">
           <p className="text-sm font-medium text-red-700">{error}</p>
+          <button
+            onClick={() => { fetchAttribution(); fetchUtmReport(utmDimension) }}
+            className="mt-4 rounded-xl bg-blue-600 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-700"
+          >
+            Tentar novamente
+          </button>
         </div>
       )}
 
@@ -268,7 +290,7 @@ export default function AttributionPage() {
               <p className="mt-1 text-2xl font-black text-foreground">{formatBRL(data.summary.total_spend)}</p>
             </div>
             <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
-              <p className="text-xs font-bold uppercase text-muted">Receita</p>
+              <p className="text-xs font-bold uppercase text-muted">Receita atribuída (bruta)</p>
               <p className="mt-1 text-2xl font-black text-emerald-600">{formatBRL(data.summary.total_revenue)}</p>
             </div>
             <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
@@ -283,7 +305,27 @@ export default function AttributionPage() {
             </div>
             <div className="rounded-2xl border border-border bg-card p-5 shadow-sm">
               <p className="text-xs font-bold uppercase text-muted">ROAS Geral</p>
-              <p className="mt-1 text-2xl font-black text-blue-600">{data.summary.overall_roas.toFixed(2)}x</p>
+              <p className="mt-1 text-2xl font-black text-blue-600">{formatRatio(data.summary.overall_roas)}</p>
+            </div>
+          </div>
+
+          {/* Buckets fora das campanhas: receita não some nem infla ROAS */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-2xl border border-dashed border-border bg-card p-5 shadow-sm">
+              <p className="text-xs font-bold uppercase text-muted">Não atribuído</p>
+              <p className="mt-1 text-sm text-foreground">
+                {formatNumber(data.unattributed?.orders || 0)} pedido(s) ·{' '}
+                <span className="font-bold">{formatBRL(data.unattributed?.gross_revenue || 0)}</span>{' '}
+                de receita bruta sem campanha nesta conta
+              </p>
+            </div>
+            <div className="rounded-2xl border border-dashed border-border bg-card p-5 shadow-sm">
+              <p className="text-xs font-bold uppercase text-muted">WhatsApp</p>
+              <p className="mt-1 text-sm text-foreground">
+                {formatNumber(data.whatsapp?.orders || 0)} pedido(s) ·{' '}
+                <span className="font-bold">{formatBRL(data.whatsapp?.gross_revenue || 0)}</span>{' '}
+                de receita bruta via WhatsApp
+              </p>
             </div>
           </div>
 
@@ -299,11 +341,11 @@ export default function AttributionPage() {
                   <tr className="border-b border-border bg-surface">
                     <th className="px-4 py-3 text-left text-xs font-bold uppercase tracking-wider text-muted">Campanha</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Gasto</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Cliques</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">CTR</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">CPC</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Cliques (todos)</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">CTR (todos)</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">CPC (todos)</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Pedidos</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Receita</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Receita atribuída (bruta)</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">ROAS</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">Lucro Líquido</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase tracking-wider text-muted">ROI</th>
@@ -318,12 +360,12 @@ export default function AttributionPage() {
                       <td className="px-4 py-3 text-right text-sm font-bold text-foreground">{formatBRL(campaign.total_spend)}</td>
                       <td className="px-4 py-3 text-right text-sm text-foreground">{formatNumber(campaign.total_clicks)}</td>
                       <td className="px-4 py-3 text-right text-sm text-foreground">{formatPercent(campaign.avg_ctr)}</td>
-                      <td className="px-4 py-3 text-right text-sm text-foreground">{formatBRL(campaign.avg_cpc)}</td>
+                      <td className="px-4 py-3 text-right text-sm text-foreground">{formatBRLOrDash(campaign.avg_cpc)}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-blue-600">{formatNumber(campaign.attributed_orders)}</td>
                       <td className="px-4 py-3 text-right text-sm font-bold text-emerald-600">{formatBRL(campaign.attributed_revenue)}</td>
                       <td className="px-4 py-3 text-right">
-                        <span className={`text-sm font-bold ${campaign.roas >= 1 ? 'text-emerald-600' : 'text-red-600'}`}>
-                          {campaign.roas.toFixed(2)}x
+                        <span className={`text-sm font-bold ${campaign.roas === null ? 'text-muted' : campaign.roas >= 1 ? 'text-emerald-600' : 'text-red-600'}`}>
+                          {formatRatio(campaign.roas)}
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
@@ -332,7 +374,7 @@ export default function AttributionPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <span className={`text-sm font-bold ${campaign.roi >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                        <span className={`text-sm font-bold ${campaign.roi === null ? 'text-muted' : campaign.roi >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                           {formatPercent(campaign.roi)}
                         </span>
                       </td>
@@ -349,7 +391,7 @@ export default function AttributionPage() {
       {!loading && data && data.campaigns.length > 0 && (
         <div className="rounded-2xl border border-border bg-card p-6 shadow-sm">
           <h3 className="mb-4 text-lg font-black text-foreground">Receita por Dimensao</h3>
-          <p className="mb-4 text-sm text-muted">Visualize a receita atribuida por diferentes dimensoes de rastreamento.</p>
+          <p className="mb-4 text-sm text-muted">Receita bruta atribuida por dimensao de rastreamento, no periodo pela data do pedido.</p>
 
           <div className="mb-4 flex gap-1 rounded-xl border border-border bg-surface p-1">
             {[
@@ -384,7 +426,7 @@ export default function AttributionPage() {
                   <tr className="border-b border-border">
                     <th className="px-4 py-3 text-left text-xs font-bold uppercase text-muted">Dimensao</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase text-muted">Pedidos</th>
-                    <th className="px-4 py-3 text-right text-xs font-bold uppercase text-muted">Receita</th>
+                    <th className="px-4 py-3 text-right text-xs font-bold uppercase text-muted">Receita bruta</th>
                     <th className="px-4 py-3 text-right text-xs font-bold uppercase text-muted">% do Total</th>
                   </tr>
                 </thead>

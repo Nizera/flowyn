@@ -16,7 +16,9 @@ export type { MetaSyncOptions } from '@/lib/meta-sync-window'
 function extractActions(actions: any[] | undefined, type: string): number {
   if (!actions) return 0
   const match = actions.find((a: any) => a.action_type === type)
-  return match ? (parseInt(match.value || '0', 10) || 0) : 0
+  // parseFloat: actions modeladas da Meta podem ser fracionárias; truncar
+  // com parseInt subestimava compras/checkouts.
+  return match ? (parseFloat(match.value || '0') || 0) : 0
 }
 
 function extractActionValues(values: any[] | undefined, type: string): number {
@@ -467,10 +469,21 @@ export async function syncAccountFull(
       const purchases = extractActions(row.actions, 'purchase')
       const purchaseValue = extractActionValues(row.action_values, 'purchase')
       const leadCount = extractActions(row.actions, 'lead')
+      // Conversas WhatsApp iniciadas (campanhas CTWA). PENDÊNCIA: não há
+      // coluna em ad_insights_cache para isso (leads é outra métrica e é
+      // INTEGER) — sem migration nova, o valor só entra no filtro de linha
+      // ativa abaixo e é removido antes do upsert. Não rotular compras
+      // (conversions) como "resultado geral" enquanto isso não for gravado.
+      const messagingConversations = extractActions(
+        row.actions,
+        'onsite_conversion.messaging_conversation_started_7d'
+      )
       const base = {
         ad_account_id: adAccountId,
         campaign_id: row.campaign_id,
-        campaign_name: row.campaign_name || row.adset_name || row.ad_name || '',
+        // campaign_name é só o nome da campanha; nunca gravar nome do
+        // conjunto/anúncio aqui (quebra matching por nome e rótulos).
+        campaign_name: row.campaign_name || '',
         ad_set_id: row.adset_id || '',
         ad_id: row.ad_id || '',
         insight_level: level,
@@ -478,7 +491,7 @@ export async function syncAccountFull(
         clicks: parseInt(row.clicks || '0'),
         impressions: parseInt(row.impressions || '0'),
         reach: parseInt(row.reach || '0'),
-        leads: leadCount,
+        leads: Math.round(leadCount), // coluna INTEGER
         cpc: parseFloat(row.cpc || '0'),
         cpm: parseFloat(row.cpm || '0'),
         ctr: parseFloat(row.ctr || '0'),
@@ -490,12 +503,16 @@ export async function syncAccountFull(
         initiate_checkout: extractActions(row.actions, 'initiate_checkout'),
         add_to_cart: extractActions(row.actions, 'add_to_cart'),
         landing_page_views: extractActions(row.actions, 'landing_page_view'),
-        unique_clicks: parseInt(row.clicks || '0'),
+        // unique_clicks real da Meta (coluna NUMERIC NOT NULL); sem o campo
+        // na resposta grava 0 — nunca cópia de clicks (todos).
+        unique_clicks: parseFloat(row.unique_clicks || '0') || 0,
         frequency: parseFloat(row.frequency || '0'),
         quality_ranking: row.quality_ranking || null,
         engagement_rate_ranking: row.engagement_rate_ranking || null,
         conversion_rate_ranking: row.conversion_rate_ranking || null,
         date: row.date_start,
+        // Interno: removido antes do upsert (sem coluna — ver acima).
+        _messaging_conversations: messagingConversations,
       }
       if (!withDims) return base
       return {
@@ -516,7 +533,8 @@ export async function syncAccountFull(
           row.conversions > 0 ||
           row.landing_page_views > 0 ||
           row.initiate_checkout > 0 ||
-          row.add_to_cart > 0)
+          row.add_to_cart > 0 ||
+          row._messaging_conversations > 0)
       )
     }
 
@@ -524,6 +542,7 @@ export async function syncAccountFull(
       const slice = rows.slice(i, i + BATCH_SIZE)
       const withDims = breakdown || schemaHasBreakdownDims === true
       let batch = slice.map(row => mapRow(row, withDims)).filter(isActiveRow)
+        .map(({ _messaging_conversations: _mc, ...rest }) => rest)
       if (batch.length === 0) continue
 
       let { error } = await supabase
@@ -538,6 +557,7 @@ export async function syncAccountFull(
       ) {
         schemaHasBreakdownDims = true
         batch = slice.map(row => mapRow(row, true)).filter(isActiveRow)
+          .map(({ _messaging_conversations: _mc, ...rest }) => rest)
         ;({ error } = await supabase
           .from('ad_insights_cache')
           .upsert(batch, { onConflict: BREAKDOWN_CONFLICT }))
@@ -586,7 +606,7 @@ export async function syncAccountFull(
   // (action_attribution_windows=7d_click,1d_view — não mais o default da conta).
   const campaignInsightsData = await fetchInsights(
     'campaign',
-    'campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking',
+    'campaign_id,campaign_name,impressions,clicks,unique_clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking',
     'Campaign insights'
   )
   if (campaignInsightsData.length > 0) {
@@ -595,7 +615,7 @@ export async function syncAccountFull(
 
   const adsetInsightsData = await fetchInsights(
     'adset',
-    'campaign_id,adset_id,adset_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+    'campaign_id,campaign_name,adset_id,adset_name,impressions,clicks,unique_clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
     'AdSet insights'
   )
   if (adsetInsightsData.length > 0) {
@@ -604,7 +624,7 @@ export async function syncAccountFull(
 
   const adInsightsData = await fetchInsights(
     'ad',
-    'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+    'campaign_id,campaign_name,adset_id,ad_id,ad_name,impressions,clicks,unique_clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
     'Ad insights'
   )
   if (adInsightsData.length > 0) {
@@ -618,7 +638,7 @@ export async function syncAccountFull(
     breakdownsState = 'synced'
     const placementData = await fetchInsights(
       'ad',
-      'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+      'campaign_id,campaign_name,adset_id,ad_id,ad_name,impressions,clicks,unique_clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
       'Placement breakdown insights',
       'publisher_platform,platform_position'
     )
@@ -628,7 +648,7 @@ export async function syncAccountFull(
     if ((breakdownsState as SyncResult['breakdowns']) !== 'schema_missing') {
       const deviceData = await fetchInsights(
         'ad',
-        'campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
+        'campaign_id,campaign_name,adset_id,ad_id,ad_name,impressions,clicks,unique_clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values',
         'Device breakdown insights',
         'impression_device'
       )

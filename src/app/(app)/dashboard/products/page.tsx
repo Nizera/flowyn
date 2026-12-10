@@ -26,7 +26,7 @@ const TYPE_CONFIG: Record<string, { label: string; badge: string; icon: LucideIc
 
 function date(value: string | null) {
   if (!value) return '-'
-  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(value))
+  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date(value))
 }
 
 export default async function ProductsPage() {
@@ -34,7 +34,7 @@ export default async function ProductsPage() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { data: products } = await supabase
+  const { data: products, error: productsError } = await supabase
     .from('products')
     .select(`
       id, name, logo_url, cover_url, product_type, category, created_at, is_public, is_active,
@@ -44,22 +44,43 @@ export default async function ProductsPage() {
     .order('created_at', { ascending: false })
 
   const productIds = (products ?? []).map(p => p.id)
-  const { data: sales } = productIds.length > 0
-    ? await supabase
+  let sales: OrderSaleRow[] = []
+  let salesError = false
+  if (!productsError && productIds.length > 0) {
+    // Pagina para nao truncar o total vendido no limite padrao do PostgREST.
+    const PAGE_SIZE = 1000
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
         .from('orders')
         .select('product_id, amount')
         .eq('status', 'paid')
         .in('product_id', productIds)
-    : { data: [] }
+        .order('id', { ascending: true })
+        .range(from, from + PAGE_SIZE - 1)
+      if (error) {
+        salesError = true
+        sales = []
+        break
+      }
+      sales.push(...((data ?? []) as OrderSaleRow[]))
+      if (!data || data.length < PAGE_SIZE) break
+    }
+  }
 
-  const salesByProduct = (sales ?? []).reduce((acc: Record<string, number>, s: OrderSaleRow) => {
+  const salesByProduct = sales.reduce((acc: Record<string, number>, s: OrderSaleRow) => {
     acc[s.product_id] = (acc[s.product_id] || 0) + Number(s.amount || 0)
     return acc
   }, {})
 
+  const loadError = productsError
+    ? 'Erro ao carregar seus produtos. Tente novamente.'
+    : salesError
+      ? 'Erro ao carregar os valores vendidos. Tente novamente.'
+      : null
+
   const productLimit = await checkPlanLimit(user.id, 'products')
   const atLimit = !productLimit.allowed
-  const nearLimit = productLimit.plan === 'free' && productLimit.current >= productLimit.max - 1
+  const nearLimit = productLimit.plan === 'free' && productLimit.current > 0 && productLimit.current >= productLimit.max - 1
 
   return (
     <section className="overflow-hidden rounded-[10px] bg-card px-4 py-4 sm:px-8 sm:py-8 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
@@ -73,6 +94,13 @@ export default async function ProductsPage() {
           Criar
         </Link>
       </div>
+
+      {loadError && (
+        <div className="mt-4 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <p>{loadError}</p>
+        </div>
+      )}
 
       {nearLimit && !atLimit && (
         <div className="mt-4 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
@@ -112,7 +140,7 @@ export default async function ProductsPage() {
           </label>
         </div>
 
-        {(!products || products.length === 0) ? (
+        {productsError ? null : (!products || products.length === 0) ? (
           <div className="rounded-lg border border-border px-5 py-20 text-center">
             <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-surface">
               <Box className="h-7 w-7 text-muted" />
@@ -133,7 +161,7 @@ export default async function ProductsPage() {
                   <th className="px-5 py-4">Tipo</th>
                   <th className="px-5 py-4">Status</th>
                   <th className="px-5 py-4">Preco inicial</th>
-                  <th className="px-5 py-4">Vendido</th>
+                  <th className="px-5 py-4">Vendido (bruto)</th>
                   <th className="px-5 py-4">Cadastro</th>
                   <th className="px-5 py-4 text-right">Acoes</th>
                 </tr>
@@ -142,9 +170,11 @@ export default async function ProductsPage() {
                 {products.map(product => {
                   const cfg = TYPE_CONFIG[product.product_type] ?? TYPE_CONFIG.outros
                   const Icon = cfg.icon
-                  const minPrice = product.plans?.length
-                    ? Math.min(...product.plans.map((p: ProductPlanRow) => Number(p.price || 0)))
-                    : null
+                  // plans nao tem flag de ativo: preco inicial e o menor preco > 0.
+                  const planPrices = (product.plans ?? [])
+                    .map((p: ProductPlanRow) => Number(p.price || 0))
+                    .filter(price => price > 0)
+                  const minPrice = planPrices.length ? Math.min(...planPrices) : null
                   const total = salesByProduct[product.id] ?? 0
 
                   return (
@@ -175,8 +205,8 @@ export default async function ProductsPage() {
                           <ToggleProductActive productId={product.id} isActive={product.is_active ?? true} atLimit={atLimit} />
                         </div>
                       </td>
-                      <td className="px-5 py-4 font-bold text-foreground">{minPrice !== null ? currency(minPrice) : '-'}</td>
-                      <td className="px-5 py-4 font-bold text-foreground">{currency(total)}</td>
+                      <td className="px-5 py-4 font-bold text-foreground">{minPrice !== null ? currency(minPrice) : '—'}</td>
+                      <td className="px-5 py-4 font-bold text-foreground">{salesError ? '—' : currency(total)}</td>
                       <td className="px-5 py-4 text-muted">{date(product.created_at)}</td>
                       <td className="px-5 py-4">
                         <div className="flex justify-end gap-2">

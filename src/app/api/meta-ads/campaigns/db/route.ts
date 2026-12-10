@@ -4,6 +4,59 @@ import { createAdminClient } from '@/utils/supabase/admin'
 import { requireProPlan } from '@/lib/subscription'
 import { getDecryptedToken } from '@/lib/meta-oauth'
 import { GRAPH_API } from '@/lib/meta-graph-api'
+import { META_ATTRIBUTION_WINDOWS } from '@/lib/meta-sync-window'
+import {
+  cpa as cpaRatio,
+  cpcAll,
+  cpm as cpmRatio,
+  ctrAll,
+  isAggregatedInsightRow,
+  ratioOrNull,
+  roas as roasRatio,
+  toNumber,
+} from '@/lib/dashboard-metrics'
+
+type InsightTotals = {
+  spend: number
+  impressions: number
+  clicks: number
+  reach: number
+  conversions: number
+  conversion_value: number
+  landing_page_views: number
+  initiate_checkout: number
+}
+
+const EMPTY_TOTALS: InsightTotals = {
+  spend: 0, impressions: 0, clicks: 0, reach: 0,
+  conversions: 0, conversion_value: 0,
+  landing_page_views: 0, initiate_checkout: 0,
+}
+
+// Cliques são "cliques (todos)" da Meta; conversões/valor são compras (Meta).
+// Razão sem denominador é null ("—" na UI), nunca 0.
+function withRatios(totals: InsightTotals) {
+  return {
+    ...totals,
+    cpc: cpcAll(totals.spend, totals.clicks),
+    cpm: cpmRatio(totals.spend, totals.impressions),
+    ctr: ctrAll(totals.clicks, totals.impressions),
+    cpv: ratioOrNull(totals.spend, totals.landing_page_views),
+    cpi: ratioOrNull(totals.spend, totals.initiate_checkout),
+    cpa: cpaRatio(totals.spend, totals.conversions),
+    roas: roasRatio(totals.conversion_value, totals.spend),
+  }
+}
+
+function todayBr(): string {
+  return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+}
+
+/** Soma dias a um YYYY-MM-DD sem depender do fuso do processo. */
+function addDays(dateStr: string, delta: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10)
+}
 
 export async function GET(req: NextRequest) {
   const supabase = await createClient()
@@ -43,72 +96,72 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Account not found' }, { status: 404 })
     }
 
+    // Período default: últimos 30 dias inclusivos (hoje − 29) em Brasília.
+    // date_from/date_to são usados como vieram (YYYY-MM-DD), sem converter
+    // via Date — isso recuava um dia pelo fuso.
+    const until = dateTo || todayBr()
+    const since = dateFrom || addDays(until, -29)
+
     // Fetch campaigns from local DB
-    const { data: campaigns } = await admin
+    const { data: campaigns, error: campaignsError } = await admin
       .from('campaigns')
       .select('*')
       .eq('ad_account_id', adAccountId)
       .eq('user_id', user.id)
       .order('updated_at', { ascending: false })
 
+    if (campaignsError) {
+      return NextResponse.json({ error: 'Erro ao buscar campanhas.' }, { status: 500 })
+    }
+
     // Filter out placeholder records from response (DO NOT delete from DB on GET)
     const realCampaigns = (campaigns || []).filter(c => c.name && c.name !== c.campaign_id)
 
     // If local DB has campaigns, use them
     if (realCampaigns.length > 0) {
-      const since = dateFrom || new Date(Date.now() - 30 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
-      const until = dateTo || new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+      // Insights paginados (PostgREST corta em 1000 linhas) e só linhas
+      // agregadas: breakdowns placement/device somados junto
+      // triplicariam conjunto/anúncio.
+      async function fetchInsights(level: string): Promise<any[]> {
+        const rows: any[] = []
+        const pageSize = 1000
+        for (let page = 0; ; page++) {
+          const { data, error } = await admin
+            .from('ad_insights_cache')
+            .select('*')
+            .eq('ad_account_id', adAccountId)
+            .eq('insight_level', level)
+            .gte('date', since)
+            .lte('date', until)
+            .order('date', { ascending: true })
+            .range(page * pageSize, page * pageSize + pageSize - 1)
+          if (error) throw new Error(error.message)
+          rows.push(...(data || []))
+          if (!data || data.length < pageSize) break
+        }
+        return rows.filter(isAggregatedInsightRow)
+      }
 
-      const { data: campaignInsights } = await admin
-        .from('ad_insights_cache')
-        .select('*')
-        .eq('ad_account_id', adAccountId)
-        .eq('insight_level', 'campaign')
-        .gte('date', since)
-        .lte('date', until)
-
-      const { data: adsetInsights } = await admin
-        .from('ad_insights_cache')
-        .select('*')
-        .eq('ad_account_id', adAccountId)
-        .eq('insight_level', 'adset')
-        .gte('date', since)
-        .lte('date', until)
-
-      const { data: adInsights } = await admin
-        .from('ad_insights_cache')
-        .select('*')
-        .eq('ad_account_id', adAccountId)
-        .eq('insight_level', 'ad')
-        .gte('date', since)
-        .lte('date', until)
+      const [campaignInsights, adsetInsights, adInsights] = await Promise.all([
+        fetchInsights('campaign'),
+        fetchInsights('adset'),
+        fetchInsights('ad'),
+      ])
 
       function reduceInsights(rows: any[]) {
-        const totals = rows.reduce((acc: any, curr: any) => ({
-          spend: acc.spend + (parseFloat(curr.spend) || 0),
-          impressions: acc.impressions + (parseInt(curr.impressions) || 0),
-          clicks: acc.clicks + (parseInt(curr.clicks) || 0),
-          reach: acc.reach + (parseInt(curr.reach) || 0),
-          conversions: acc.conversions + (parseInt(curr.conversions) || 0),
-          conversion_value: acc.conversion_value + (parseFloat(curr.conversion_value) || 0),
-          landing_page_views: acc.landing_page_views + (parseInt(curr.landing_page_views) || 0),
-          initiate_checkout: acc.initiate_checkout + (parseInt(curr.initiate_checkout) || 0),
-        }), {
-          spend: 0, impressions: 0, clicks: 0, reach: 0,
-          conversions: 0, conversion_value: 0,
-          landing_page_views: 0, initiate_checkout: 0,
-        })
-
-        return {
-          ...totals,
-          cpc: totals.clicks > 0 ? totals.spend / totals.clicks : null,
-          cpm: totals.impressions > 0 ? (totals.spend / totals.impressions) * 1000 : null,
-          ctr: totals.impressions > 0 ? (totals.clicks / totals.impressions) * 100 : null,
-          cpv: totals.landing_page_views > 0 ? totals.spend / totals.landing_page_views : null,
-          cpi: totals.initiate_checkout > 0 ? totals.spend / totals.initiate_checkout : null,
-          cpa: totals.conversions > 0 ? totals.spend / totals.conversions : null,
-          roas: totals.spend > 0 ? totals.conversion_value / totals.spend : null,
-        }
+        // parseFloat nas métricas NUMERIC: compras/checkouts modelados
+        // podem ser fracionários.
+        const totals = rows.reduce((acc: InsightTotals, curr: any) => ({
+          spend: acc.spend + toNumber(curr.spend),
+          impressions: acc.impressions + toNumber(curr.impressions),
+          clicks: acc.clicks + toNumber(curr.clicks),
+          reach: acc.reach + toNumber(curr.reach),
+          conversions: acc.conversions + toNumber(curr.conversions),
+          conversion_value: acc.conversion_value + toNumber(curr.conversion_value),
+          landing_page_views: acc.landing_page_views + toNumber(curr.landing_page_views),
+          initiate_checkout: acc.initiate_checkout + toNumber(curr.initiate_checkout),
+        }), { ...EMPTY_TOTALS })
+        return withRatios(totals)
       }
 
       const { data: adSets } = await admin
@@ -127,17 +180,17 @@ export async function GET(req: NextRequest) {
 
       const enrichedCampaigns = realCampaigns.map(c => ({
         ...c,
-        insights: reduceInsights((campaignInsights || []).filter(i => i.campaign_id === c.campaign_id))
+        insights: reduceInsights(campaignInsights.filter(i => i.campaign_id === c.campaign_id))
       }))
 
       const enrichedAdSets = (adSets || []).map(a => ({
         ...a,
-        insights: reduceInsights((adsetInsights || []).filter(i => i.ad_set_id === a.ad_set_id))
+        insights: reduceInsights(adsetInsights.filter(i => i.ad_set_id === a.ad_set_id))
       }))
 
       const enrichedAds = (ads || []).map(a => ({
         ...a,
-        insights: reduceInsights((adInsights || []).filter(i => i.ad_id === a.ad_id))
+        insights: reduceInsights(adInsights.filter(i => i.ad_id === a.ad_id))
       }))
 
       return NextResponse.json({
@@ -150,73 +203,78 @@ export async function GET(req: NextRequest) {
     // Fallback: local DB empty — fetch from Meta API
     const accessToken = await getDecryptedToken(adAccountId, user.id)
     if (!accessToken) {
-      return NextResponse.json({ campaigns: [], ad_sets: [], ads: [] })
-    }
-
-    const now = new Date()
-    const sinceDate = dateFrom ? new Date(dateFrom) : new Date(now.getTime() - 30 * 86400000)
-    const sinceStr = sinceDate.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
-    const untilStr = dateTo || now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
-    const timeRange = `{'since':'${sinceStr}','until':'${untilStr}'}`
-
-    async function metaApiCall(url: string) {
-      const res = await fetch(url)
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}))
-        return { data: { error: { message: `HTTP ${res.status}` } } }
-      }
-      return { data: await res.json() }
-    }
-
-    // 1. Campaigns
-    const { data: campaignsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/campaigns?fields=id,name,status,effective_status,objective,daily_budget,lifetime_budget,bid_strategy,created_time,updated_time&limit=500&access_token=${accessToken}`
-    )
-
-    if (campaignsData.error) {
-      return NextResponse.json({ campaigns: [], ad_sets: [], ads: [], error: 'Erro ao buscar dados no Meta.' })
-    }
-
-    const metaCampaigns = campaignsData.data || []
-
-    // 2. Campaign insights
-    const { data: campaignInsightsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking&level=campaign&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
-    )
-
-    // 3. Ad Sets
-    const { data: adsetsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/adsets?fields=id,name,campaign_id,status,effective_status,optimization_goal,billing_event,daily_budget,lifetime_budget,start_time,end_time&limit=500&access_token=${accessToken}`
-    )
-
-    // 4. Ad Set insights
-    const { data: adsetInsightsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,adset_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=adset&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
-    )
-
-    // 5. Ads
-    const { data: adsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/ads?fields=id,name,adset_id,campaign_id,status,effective_status,creative{id,name,object_story_spec}&limit=500&access_token=${accessToken}`
-    )
-
-    // 6. Ad insights
-    const { data: adInsightsData } = await metaApiCall(
-      `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=ad&time_increment=1&time_range=${timeRange}&limit=500&access_token=${accessToken}`
-    )
-
-    // 7. If campaign-level insights have 0 spend, try ad-level without time_increment (aggregated)
-    let effectiveCampaignInsights = campaignInsightsData?.data
-    const campTotalSpend = (effectiveCampaignInsights || []).reduce((s: number, r: any) => s + (parseFloat(r.spend || '0') || 0), 0)
-    if (campTotalSpend === 0 && (effectiveCampaignInsights || []).length > 0) {
-      const { data: aggAdData } = await metaApiCall(
-        `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,actions,action_values&level=ad&time_range=${timeRange}&limit=500&access_token=${accessToken}`
+      return NextResponse.json(
+        { error: 'Conta Meta sem token válido. Reconecte a conta.' },
+        { status: 502 }
       )
-      if (aggAdData?.data && aggAdData.data.length > 0) {
-        const aggTotalSpend = aggAdData.data.reduce((s: number, r: any) => s + (parseFloat(r.spend || '0') || 0), 0)
+    }
+
+    const timeRange = `{'since':'${since}','until':'${until}'}`
+    // Mesma janela de atribuição do sync (7d_click+1d_view), não o default
+    // da conta — senão fallback e cache divergem.
+    const attributionParam =
+      `&action_attribution_windows=${encodeURIComponent(JSON.stringify(META_ATTRIBUTION_WINDOWS))}` +
+      '&use_unified_attribution_setting=false'
+
+    // Paginação por cursor (paging.next): limit=500 seco truncava contas
+    // grandes e períodos longos (time_increment=1 gera linha/dia/entidade).
+    async function metaApiCallAll(url: string): Promise<{ data: any[]; error?: string }> {
+      const all: any[] = []
+      let currentUrl: string | null = url
+      let safety = 0
+      while (currentUrl && safety < 100) {
+        safety++
+        const res: Response = await fetch(currentUrl, { headers: { Authorization: `Bearer ${accessToken}` } })
+        const json: any = await res.json().catch(() => ({}))
+        if (!res.ok || json.error) {
+          return { data: all, error: json.error?.message || `HTTP ${res.status}` }
+        }
+        if (Array.isArray(json.data)) all.push(...json.data)
+        currentUrl = json.paging?.next || null
+      }
+      return { data: all }
+    }
+
+    const campaignsResult = await metaApiCallAll(
+      `${GRAPH_API}/act_${adAccountId}/campaigns?fields=id,name,status,effective_status,objective,daily_budget,lifetime_budget,bid_strategy,created_time,updated_time&limit=500`
+    )
+    if (campaignsResult.error) {
+      return NextResponse.json({ error: 'Erro ao buscar dados no Meta.' }, { status: 502 })
+    }
+    const metaCampaigns = campaignsResult.data
+
+    const [campaignInsightsResult, adsetsResult, adsetInsightsResult, adsResult, adInsightsResult] =
+      await Promise.all([
+        metaApiCallAll(
+          `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values,quality_ranking,engagement_rate_ranking,conversion_rate_ranking&level=campaign&time_increment=1&time_range=${timeRange}${attributionParam}&limit=500`
+        ),
+        metaApiCallAll(
+          `${GRAPH_API}/act_${adAccountId}/adsets?fields=id,name,campaign_id,status,effective_status,optimization_goal,billing_event,daily_budget,lifetime_budget,start_time,end_time&limit=500`
+        ),
+        metaApiCallAll(
+          `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,adset_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=adset&time_increment=1&time_range=${timeRange}${attributionParam}&limit=500`
+        ),
+        metaApiCallAll(
+          `${GRAPH_API}/act_${adAccountId}/ads?fields=id,name,adset_id,campaign_id,status,effective_status,creative{id,name,object_story_spec}&limit=500`
+        ),
+        metaApiCallAll(
+          `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,adset_id,ad_id,ad_name,impressions,clicks,spend,ctr,cpc,cpm,reach,frequency,actions,action_values&level=ad&time_increment=1&time_range=${timeRange}${attributionParam}&limit=500`
+        ),
+      ])
+
+    // If campaign-level insights have 0 spend, try ad-level without time_increment (aggregated)
+    let effectiveCampaignInsights = campaignInsightsResult.data
+    const campTotalSpend = effectiveCampaignInsights.reduce((s: number, r: any) => s + toNumber(r.spend), 0)
+    if (campTotalSpend === 0 && effectiveCampaignInsights.length > 0) {
+      const aggAdResult = await metaApiCallAll(
+        `${GRAPH_API}/act_${adAccountId}/insights?fields=campaign_id,campaign_name,impressions,clicks,spend,ctr,cpc,cpm,reach,actions,action_values&level=ad&time_range=${timeRange}${attributionParam}&limit=500`
+      )
+      if (aggAdResult.data.length > 0) {
+        const aggTotalSpend = aggAdResult.data.reduce((s: number, r: any) => s + toNumber(r.spend), 0)
         if (aggTotalSpend > 0) {
           // Aggregate ad-level into campaign-level rows
           const aggMap: Record<string, any> = {}
-          for (const row of aggAdData.data) {
+          for (const row of aggAdResult.data) {
             const cid = row.campaign_id
             if (!aggMap[cid]) {
               aggMap[cid] = {
@@ -226,16 +284,16 @@ export async function GET(req: NextRequest) {
                 actions: [] as any[], action_values: [] as any[],
               }
             }
-            aggMap[cid].impressions += parseInt(row.impressions || '0')
-            aggMap[cid].clicks += parseInt(row.clicks || '0')
-            aggMap[cid].spend += parseFloat(row.spend || '0')
-            aggMap[cid].reach += parseInt(row.reach || '0')
-            // Merge actions by action_type (sum values) instead of naive push
+            aggMap[cid].impressions += toNumber(row.impressions)
+            aggMap[cid].clicks += toNumber(row.clicks)
+            aggMap[cid].spend += toNumber(row.spend)
+            aggMap[cid].reach += toNumber(row.reach)
+            // Merge actions by action_type (sum values, fracionário ok)
             if (row.actions) {
               for (const action of row.actions) {
                 const existing = aggMap[cid].actions.find((a: any) => a.action_type === action.action_type)
                 if (existing) {
-                  existing.value = String(parseInt(existing.value || '0') + parseInt(action.value || '0'))
+                  existing.value = String(toNumber(existing.value) + toNumber(action.value))
                 } else {
                   aggMap[cid].actions.push({ ...action })
                 }
@@ -245,7 +303,7 @@ export async function GET(req: NextRequest) {
               for (const val of row.action_values) {
                 const existing = aggMap[cid].action_values.find((v: any) => v.action_type === val.action_type)
                 if (existing) {
-                  existing.value = String(parseFloat(existing.value || '0') + parseFloat(val.value || '0'))
+                  existing.value = String(toNumber(existing.value) + toNumber(val.value))
                 } else {
                   aggMap[cid].action_values.push({ ...val })
                 }
@@ -260,42 +318,34 @@ export async function GET(req: NextRequest) {
     function extractActions(actions: any[] | undefined, type: string): number {
       if (!actions) return 0
       const match = actions.find((a: any) => a.action_type === type)
-      return match ? parseInt(match.value || '0', 10) : 0
+      return match ? toNumber(match.value) : 0
     }
 
     function extractActionValues(values: any[] | undefined, type: string): number {
       if (!values) return 0
       const match = values.find((v: any) => v.action_type === type)
-      return match ? parseFloat(match.value || '0') : 0
+      return match ? toNumber(match.value) : 0
     }
 
-    function mapInsight(row: any) {
-      const purchases = extractActions(row.actions, 'purchase')
-      const purchaseValue = extractActionValues(row.action_values, 'purchase')
+    function mapInsight(row: any): InsightTotals {
       return {
-        spend: parseFloat(row.spend || '0'),
-        impressions: parseInt(row.impressions || '0'),
-        clicks: parseInt(row.clicks || '0'),
-        reach: parseInt(row.reach || '0'),
-        conversions: purchases,
-        conversion_value: purchaseValue,
+        spend: toNumber(row.spend),
+        impressions: toNumber(row.impressions),
+        clicks: toNumber(row.clicks),
+        reach: toNumber(row.reach),
+        conversions: extractActions(row.actions, 'purchase'),
+        conversion_value: extractActionValues(row.action_values, 'purchase'),
         landing_page_views: extractActions(row.actions, 'landing_page_view'),
         initiate_checkout: extractActions(row.actions, 'initiate_checkout'),
-        cpc: parseFloat(row.cpc || '0'),
-        cpm: parseFloat(row.cpm || '0'),
-        ctr: parseFloat(row.ctr || '0'),
-        cpv: null as number | null,
-        cpi: null as number | null,
-        cpa: purchases > 0 ? parseFloat(row.spend || '0') / purchases : null,
-        roas: purchaseValue > 0 && parseFloat(row.spend || '0') > 0 ? purchaseValue / parseFloat(row.spend || '0') : null,
       }
     }
 
-    // Aggregate insights by campaign/adset/ad
-    function buildInsightMap(data: any[] | undefined) {
-      const map: Record<string, any> = {}
+    // Chaveia pelo ID DO NÍVEL: usar campaign_id primeiro zerava
+    // conjunto/anúncio (todas as linhas caíam na chave da campanha).
+    function buildInsightMap(data: any[] | undefined, idField: 'campaign_id' | 'adset_id' | 'ad_id') {
+      const map: Record<string, any[]> = {}
       for (const row of data || []) {
-        const id = row.campaign_id || row.adset_id || row.ad_id
+        const id = row[idField]
         if (!id) continue
         if (!map[id]) map[id] = []
         map[id].push(row)
@@ -304,11 +354,7 @@ export async function GET(req: NextRequest) {
     }
 
     function reduceAggregated(rows: any[]) {
-      if (rows.length === 0) {
-        return { spend: 0, impressions: 0, clicks: 0, reach: 0, conversions: 0, conversion_value: 0, landing_page_views: 0, initiate_checkout: 0, cpc: null, cpm: null, ctr: null, cpv: null, cpi: null, cpa: null, roas: null }
-      }
-      const mapped = rows.map(mapInsight)
-      const totals = mapped.reduce((acc, curr) => ({
+      const totals = rows.map(mapInsight).reduce((acc, curr) => ({
         spend: acc.spend + curr.spend,
         impressions: acc.impressions + curr.impressions,
         clicks: acc.clicks + curr.clicks,
@@ -317,23 +363,13 @@ export async function GET(req: NextRequest) {
         conversion_value: acc.conversion_value + curr.conversion_value,
         landing_page_views: acc.landing_page_views + curr.landing_page_views,
         initiate_checkout: acc.initiate_checkout + curr.initiate_checkout,
-      }), { spend: 0, impressions: 0, clicks: 0, reach: 0, conversions: 0, conversion_value: 0, landing_page_views: 0, initiate_checkout: 0 })
-
-      return {
-        ...totals,
-        cpc: totals.clicks > 0 ? totals.spend / totals.clicks : null,
-        cpm: totals.impressions > 0 ? (totals.spend / totals.impressions) * 1000 : null,
-        ctr: totals.impressions > 0 ? (totals.clicks / totals.impressions) * 100 : null,
-        cpv: totals.landing_page_views > 0 ? totals.spend / totals.landing_page_views : null,
-        cpi: totals.initiate_checkout > 0 ? totals.spend / totals.initiate_checkout : null,
-        cpa: totals.conversions > 0 ? totals.spend / totals.conversions : null,
-        roas: totals.spend > 0 ? totals.conversion_value / totals.spend : null,
-      }
+      }), { ...EMPTY_TOTALS })
+      return withRatios(totals)
     }
 
-    const campaignInsightMap = buildInsightMap(effectiveCampaignInsights)
-    const adsetInsightMap = buildInsightMap(adsetInsightsData?.data)
-    const adInsightMap = buildInsightMap(adInsightsData?.data)
+    const campaignInsightMap = buildInsightMap(effectiveCampaignInsights, 'campaign_id')
+    const adsetInsightMap = buildInsightMap(adsetInsightsResult.data, 'adset_id')
+    const adInsightMap = buildInsightMap(adInsightsResult.data, 'ad_id')
 
     const enrichedCampaigns = metaCampaigns.map((c: any) => ({
       campaign_id: c.id,
@@ -346,8 +382,7 @@ export async function GET(req: NextRequest) {
       insights: reduceAggregated(campaignInsightMap[c.id] || []),
     }))
 
-    const metaAdSets = adsetsData?.data || []
-    const enrichedAdSets = metaAdSets.map((a: any) => ({
+    const enrichedAdSets = adsetsResult.data.map((a: any) => ({
       ad_set_id: a.id,
       name: a.name,
       campaign_id: a.campaign_id,
@@ -358,8 +393,7 @@ export async function GET(req: NextRequest) {
       insights: reduceAggregated(adsetInsightMap[a.id] || []),
     }))
 
-    const metaAds = adsData?.data || []
-    const enrichedAds = metaAds.map((a: any) => ({
+    const enrichedAds = adsResult.data.map((a: any) => ({
       ad_id: a.id,
       name: a.name,
       campaign_id: a.campaign_id,
@@ -375,6 +409,7 @@ export async function GET(req: NextRequest) {
       ads: enrichedAds,
     })
   } catch (error) {
+    console.error('[Campaigns DB] Error:', error)
     return NextResponse.json({ error: 'Erro ao buscar dados de campanhas.' }, { status: 500 })
   }
 }

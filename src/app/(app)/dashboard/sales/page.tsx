@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { CheckCircle2, Clock, MessageCircle, XCircle } from 'lucide-react'
 import { isWhatsAppOrder } from '@/lib/wa-sales-marking'
+import { toNumber } from '@/lib/dashboard-metrics'
 
 type SalesOrderRow = {
   id: string
@@ -27,30 +28,44 @@ export default async function SalesPage(props: { searchParams: Promise<{ origem?
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const { data: myProducts } = await supabase
+  const { data: myProducts, error: productsError } = await supabase
     .from('products')
     .select('id')
     .eq('owner_id', user.id)
 
   const productIds = myProducts?.map(p => p.id) || []
   let orders: SalesOrderRow[] = []
+  let loadError = productsError ? 'Erro ao carregar suas vendas. Tente novamente.' : null
 
-  if (productIds.length > 0) {
-    const { data } = await supabase
-      .from('orders')
-      .select('id, amount, status, customer_name, customer_email, wa_agent:tracking_params->>wa_agent, created_at, product:products(name), plan:plans(name)')
-      .in('product_id', productIds)
-      .order('created_at', { ascending: false })
+  if (!loadError && productIds.length > 0) {
+    // Pagina para nao truncar os totais no limite padrao do PostgREST.
+    const PAGE_SIZE = 1000
+    for (let from = 0; ; from += PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('id, amount, status, customer_name, customer_email, wa_agent:tracking_params->>wa_agent, created_at, product:products(name), plan:plans(name)')
+        .in('product_id', productIds)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, from + PAGE_SIZE - 1)
 
-    orders = (data || []) as SalesOrderRow[]
+      if (error) {
+        loadError = 'Erro ao carregar suas vendas. Tente novamente.'
+        orders = []
+        break
+      }
+      orders.push(...((data || []) as SalesOrderRow[]))
+      if (!data || data.length < PAGE_SIZE) break
+    }
   }
 
-  const paidOrders = orders.filter(o => o.status === 'paid')
-  const totalRevenue = paidOrders.reduce((acc, o) => acc + Number(o.amount), 0)
-  const paidCount = paidOrders.length
-  const pendingCount = orders.filter(o => o.status === 'pending').length
-  const averageTicket = paidCount > 0 ? totalRevenue / paidCount : 0
+  // Cards e tabela usam o mesmo conjunto: o filtro de origem afeta ambos.
   const visibleOrders = onlyWhatsApp ? orders.filter(o => isWhatsAppOrder({ wa_agent: o.wa_agent })) : orders
+  const paidOrders = visibleOrders.filter(o => o.status === 'paid')
+  const totalRevenue = paidOrders.reduce((acc, o) => acc + toNumber(o.amount), 0)
+  const paidCount = paidOrders.length
+  const pendingCount = visibleOrders.filter(o => o.status === 'pending').length
+  const averageTicket = paidCount > 0 ? totalRevenue / paidCount : 0
 
   return (
     <section className="overflow-hidden rounded-[10px] bg-card px-4 py-4 sm:px-8 sm:py-8 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
@@ -61,10 +76,16 @@ export default async function SalesPage(props: { searchParams: Promise<{ origem?
         </div>
       </div>
 
+      {loadError ? (
+        <div className="mt-10 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700 ring-1 ring-red-100" role="alert">
+          {loadError}
+        </div>
+      ) : (
+      <>
       <div className="mt-10 border-y border-border">
         <RowTitle title="Resumo" description="Indicadores principais." />
         <div className="grid gap-6 py-6 md:grid-cols-4">
-          <Summary label="Faturamento" value={currency(totalRevenue)} />
+          <Summary label="Faturamento bruto (com bumps)" value={currency(totalRevenue)} />
           <Summary label="Ticket medio" value={currency(averageTicket)} />
           <Summary label="Aprovadas" value={String(paidCount)} />
           <Summary label="Pendentes" value={String(pendingCount)} />
@@ -109,7 +130,7 @@ export default async function SalesPage(props: { searchParams: Promise<{ origem?
                           {isWhatsAppOrder({ wa_agent: order.wa_agent }) && <WhatsAppBadge />}
                         </p>
                       </td>
-                      <td className="whitespace-nowrap px-5 py-4 text-right font-bold text-foreground">{currency(Number(order.amount))}</td>
+                      <td className="whitespace-nowrap px-5 py-4 text-right font-bold text-foreground">{currency(toNumber(order.amount))}</td>
                       <td className="whitespace-nowrap px-5 py-4 text-center">
                         <Status status={order.status} />
                       </td>
@@ -124,6 +145,8 @@ export default async function SalesPage(props: { searchParams: Promise<{ origem?
           )}
         </div>
       </div>
+      </>
+      )}
     </section>
   )
 }
@@ -153,14 +176,20 @@ function Summary({ label, value }: { label: string; value: string }) {
   )
 }
 
+const STATUS_LABELS: Record<string, { label: string; className: string }> = {
+  paid: { label: 'Pago', className: 'bg-emerald-50 text-emerald-700' },
+  pending: { label: 'Pendente', className: 'bg-amber-50 text-amber-700' },
+  refunded: { label: 'Reembolsado', className: 'bg-red-50 text-red-700' },
+  chargeback: { label: 'Chargeback', className: 'bg-red-50 text-red-700' },
+  cancelled: { label: 'Cancelado', className: 'bg-surface text-muted' },
+  refused: { label: 'Recusado', className: 'bg-red-50 text-red-700' },
+  failed: { label: 'Falhou', className: 'bg-red-50 text-red-700' },
+}
+
 function Status({ status }: { status: string }) {
-  if (status === 'paid') {
-    return <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700"><CheckCircle2 className="h-3 w-3" /> Pago</span>
-  }
-  if (status === 'refunded') {
-    return <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700"><XCircle className="h-3 w-3" /> Reembolsado</span>
-  }
-  return <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold text-amber-700"><Clock className="h-3 w-3" /> Pendente</span>
+  const cfg = STATUS_LABELS[status] ?? { label: 'Outro', className: 'bg-surface text-muted' }
+  const Icon = status === 'paid' ? CheckCircle2 : status === 'pending' ? Clock : XCircle
+  return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ${cfg.className}`}><Icon className="h-3 w-3" /> {cfg.label}</span>
 }
 
 function RowTitle({ title, description }: { title: string; description: string }) {
