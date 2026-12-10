@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useEffect } from 'react'
+import { resolveChartColor } from './chart-colors'
 
 interface RevenueWaveBackgroundProps {
   data: Array<{ date: string; spend: number; revenue: number }>
@@ -66,6 +67,11 @@ export function RevenueWaveBackground({ data }: RevenueWaveBackgroundProps) {
     }
 
     const linePoints = getLinePoints()
+    let waveColor = resolveChartColor('var(--color-chart-positive)', canvas)
+    const themeObserver = new MutationObserver(() => {
+      waveColor = resolveChartColor('var(--color-chart-positive)', canvas)
+    })
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
 
     function draw() {
       if (!ctx || !canvas) return
@@ -98,11 +104,12 @@ export function RevenueWaveBackground({ data }: RevenueWaveBackgroundProps) {
         }
       }
 
+      const { r, g, b } = waveColor
       const gradient = ctx.createLinearGradient(0, 0, width, 0)
-      gradient.addColorStop(0, 'rgba(34, 197, 94, 0.15)')
-      gradient.addColorStop(0.4, 'rgba(34, 197, 94, 0.35)')
-      gradient.addColorStop(0.8, 'rgba(34, 197, 94, 0.55)')
-      gradient.addColorStop(1, 'rgba(34, 197, 94, 0.7)')
+      gradient.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.15)`)
+      gradient.addColorStop(0.4, `rgba(${r}, ${g}, ${b}, 0.35)`)
+      gradient.addColorStop(0.8, `rgba(${r}, ${g}, ${b}, 0.55)`)
+      gradient.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.7)`)
 
       ctx.strokeStyle = gradient
       ctx.lineWidth = 3
@@ -118,8 +125,8 @@ export function RevenueWaveBackground({ data }: RevenueWaveBackgroundProps) {
       ctx.closePath()
 
       const fillGrad = ctx.createLinearGradient(0, 0, 0, height)
-      fillGrad.addColorStop(0, 'rgba(34, 197, 94, 0.08)')
-      fillGrad.addColorStop(1, 'rgba(34, 197, 94, 0)')
+      fillGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.08)`)
+      fillGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`)
       ctx.fillStyle = fillGrad
       ctx.fill()
 
@@ -131,14 +138,14 @@ export function RevenueWaveBackground({ data }: RevenueWaveBackgroundProps) {
       ctx.beginPath()
       ctx.arc(endX, endY, pulseR, 0, Math.PI * 2)
       const glow = ctx.createRadialGradient(endX, endY, 0, endX, endY, pulseR)
-      glow.addColorStop(0, 'rgba(34, 197, 94, 0.6)')
-      glow.addColorStop(1, 'rgba(34, 197, 94, 0)')
+      glow.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.6)`)
+      glow.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`)
       ctx.fillStyle = glow
       ctx.fill()
 
       ctx.beginPath()
       ctx.arc(endX, endY, 2.5, 0, Math.PI * 2)
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.8)'
+      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, 0.8)`
       ctx.fill()
 
       ctx.restore()
@@ -152,6 +159,7 @@ export function RevenueWaveBackground({ data }: RevenueWaveBackgroundProps) {
     return () => {
       cancelAnimationFrame(animFrame)
       ro.disconnect()
+      themeObserver.disconnect()
     }
   }, [data])
 

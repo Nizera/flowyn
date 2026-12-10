@@ -100,11 +100,11 @@ export function RevenueSpendChart({ data, compact }: Props) {
       {compact && (
         <div className="flex items-center gap-4 mb-4 text-[11px]">
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#f97316]" />
+            <span className="w-2 h-2 rounded-full bg-chart-revenue" />
             <span className="font-semibold text-muted">Receita</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#475569]" />
+            <span className="w-2 h-2 rounded-full bg-chart-spend" />
             <span className="font-semibold text-muted">Gasto</span>
           </div>
         </div>
@@ -120,12 +120,12 @@ export function RevenueSpendChart({ data, compact }: Props) {
             <AreaChart data={filteredData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
               <defs>
                 <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f97316" stopOpacity={0.16} />
-                  <stop offset="95%" stopColor="#f97316" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--color-chart-revenue)" stopOpacity={0.16} />
+                  <stop offset="95%" stopColor="var(--color-chart-revenue)" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="colorSpend" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#475569" stopOpacity={0.12} />
-                  <stop offset="95%" stopColor="#475569" stopOpacity={0} />
+                  <stop offset="5%" stopColor="var(--color-chart-spend)" stopOpacity={0.12} />
+                  <stop offset="95%" stopColor="var(--color-chart-spend)" stopOpacity={0} />
                 </linearGradient>
               </defs>
               <XAxis
@@ -147,20 +147,20 @@ export function RevenueSpendChart({ data, compact }: Props) {
               <Area
                 type="monotone"
                 dataKey="revenue"
-                stroke="#f97316"
+                stroke="var(--color-chart-revenue)"
                 strokeWidth={2.5}
                 fill="url(#colorRevenue)"
                 dot={false}
-                activeDot={{ r: 5, strokeWidth: 2, fill: '#f97316' }}
+                activeDot={{ r: 5, strokeWidth: 2, fill: 'var(--color-chart-revenue)' }}
               />
               <Area
                 type="monotone"
                 dataKey="spend"
-                stroke="#475569"
+                stroke="var(--color-chart-spend)"
                 strokeWidth={2}
                 fill="url(#colorSpend)"
                 dot={false}
-                activeDot={{ r: 4, strokeWidth: 2, fill: '#475569' }}
+                activeDot={{ r: 4, strokeWidth: 2, fill: 'var(--color-chart-spend)' }}
               />
             </AreaChart>
           </ResponsiveContainer>
