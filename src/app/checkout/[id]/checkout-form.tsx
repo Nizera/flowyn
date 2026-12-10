@@ -10,6 +10,7 @@ import {
   pickTrackingParams,
   resolveFbc,
 } from '@/lib/tracking-merge'
+import { couponCodeFromSearch } from '@/lib/coupons'
 
 interface OrderBumpData {
   id?: string
@@ -90,6 +91,7 @@ export function CheckoutForm({
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null)
   const [couponMessage, setCouponMessage] = useState<string | null>(null)
   const [applyingCoupon, setApplyingCoupon] = useState(false)
+  const urlCouponAttempted = useRef(false)
   const [trackingParams, setTrackingParams] = useState<Record<string, string> | undefined>(undefined)
   const [trackingReady, setTrackingReady] = useState(false)
 
@@ -303,6 +305,24 @@ export function CheckoutForm({
       setApplyingCoupon(false)
     }
   }
+
+  // Link com cupom pré-aplicado (ex.: checkout?cupom=CEIA990, enviado no
+  // WhatsApp para lead qualificado): lê da URL uma única vez, preenche o
+  // campo e valida no servidor igual ao clique manual. Cupom inválido ou
+  // expirado só mostra a mensagem do servidor; o checkout segue normal,
+  // sem desconto e sem bloquear a compra.
+  useEffect(() => {
+    if (urlCouponAttempted.current || previewMode) return
+    urlCouponAttempted.current = true
+    const code = couponCodeFromSearch(window.location.search)
+    if (!code) return
+    // A URL é um sistema externo: sincronizar o campo uma única vez, na montagem.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setCouponCode(code)
+    void applyCoupon(code, [])
+    // applyCoupon lê planId/previewMode do escopo; roda só na montagem.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Bumps mudaram com cupom aplicado: desconto incide sobre o subtotal,
   // então revalida no servidor para o total exibido continuar exato.

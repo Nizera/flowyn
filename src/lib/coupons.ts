@@ -27,6 +27,20 @@ export function isValidCouponCode(code: string): boolean {
   return /^[A-Z0-9][A-Z0-9_-]{1,39}$/.test(code)
 }
 
+/**
+ * Cupom pré-aplicado via link (ex.: checkout?cupom=CEIA990, enviado no
+ * WhatsApp para lead qualificado). Aceita `cupom` ou `coupon`; devolve o
+ * código normalizado somente se o formato for válido. A validade real
+ * (existência, expiração, escopo, limite) continua sendo do servidor.
+ */
+export function couponCodeFromSearch(search: string): string {
+  const params = new URLSearchParams(search)
+  const raw = params.get('cupom') || params.get('coupon')
+  if (!raw) return ''
+  const code = normalizeCouponCode(raw)
+  return isValidCouponCode(code) ? code : ''
+}
+
 function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100
 }
