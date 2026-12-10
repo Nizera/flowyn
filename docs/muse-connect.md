@@ -65,7 +65,8 @@ Content-Type: application/json
   "customer_document": "00000000000",
   "customer_phone": "11999999999",
   "idempotency_key": "compra-<telefone>-<tentativa>",
-  "selected_order_bump_ids": ["bump-id"]
+  "selected_order_bump_ids": ["bump-id"],
+  "ctwa_clid": "<opcional: id do clique no anúncio clique-para-WhatsApp, se capturado>"
 }
 ```
 
@@ -133,7 +134,7 @@ Chamadas disponíveis:
   GET ' + API_BASE + '?products=1
 - Gerar Pix de um plano:
   POST https://www.flowyn.com.br/api/wa/agent/pix
-  JSON: { plan_id, customer_name, customer_email, customer_document, customer_phone, idempotency_key, selected_order_bump_ids }
+  JSON: { plan_id, customer_name, customer_email, customer_document, customer_phone, idempotency_key, selected_order_bump_ids, ctwa_clid (opcional) }
   idempotency_key: chave única por tentativa de compra (ex.: compra-<telefone>-<data>-1). Repetir a mesma chave devolve a mesma cobrança; nunca reutilize a chave com seleção de bumps diferente.
 - Consultar pagamento:
   GET ' + API_BASE + '?order_id=<order_id>  (status: pending, paid ou failed)

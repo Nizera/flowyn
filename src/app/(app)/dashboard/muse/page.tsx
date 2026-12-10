@@ -29,7 +29,7 @@ function connectionText(token: string) {
     '  GET ' + API_BASE + '?products=1',
     '- Gerar Pix de um plano:',
     '  POST ' + API_BASE,
-    '  JSON: { plan_id, customer_name, customer_email, customer_document, customer_phone, idempotency_key, selected_order_bump_ids }',
+    '  JSON: { plan_id, customer_name, customer_email, customer_document, customer_phone, idempotency_key, selected_order_bump_ids, ctwa_clid (opcional: id do clique no anúncio, se capturado na conversa) }',
     '  idempotency_key: chave única por tentativa de compra (ex.: compra-<telefone>-<data>-1). Repetir a mesma chave devolve a mesma cobrança; nunca reutilize a chave com seleção de bumps diferente.',
     '- Consultar pagamento:',
     '  GET ' + API_BASE + '?order_id=<order_id>  (status: pending, paid ou failed)',
