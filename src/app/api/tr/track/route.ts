@@ -148,6 +148,7 @@ const ALLOWED_ORIGINS = [
   'https://flowyn.com.br',
   'https://despertarnosonho.vercel.app',
   'https://ceiadecasa.vercel.app',
+  'https://natal-com-meu-nome.vercel.app',
   'http://localhost:3000',
 ]
 
