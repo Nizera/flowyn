@@ -6,19 +6,35 @@ import { encryptApiKey, decryptApiKey } from '@/lib/encryption'
 import { GRAPH_API } from '@/lib/meta-graph-api'
 
 
-// Valida token CAPI contra a Graph API antes de salvar. Erro OAuth
-// definitivo bloqueia; falha de rede não impede salvar (avisa no log).
+// Valida token CAPI pelo uso real antes de salvar: POST de evento de
+// teste em /{pixelId}/events com test_event_code (não entra nos dados
+// reais). Token de integração direta só autoriza escrita de eventos e
+// NÃO lê o dataset — validar com GET reprova token legítimo com 400.
+// Só erro OAuth definitivo (190: inválido/expirado) bloqueia; qualquer
+// outro erro/falha de rede não impede salvar.
 async function validateMetaPixelToken(pixelId: string, token: string): Promise<string | null> {
   try {
-    const res = await fetch(`${GRAPH_API}/${pixelId}?fields=id`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const res = await fetch(`${GRAPH_API}/${pixelId}/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        access_token: token,
+        test_event_code: 'FLOWYN_TOKEN_VALIDATION',
+        data: [{
+          event_name: 'PageView',
+          event_time: Math.floor(Date.now() / 1000),
+          event_id: `flowyn-token-validation-${Date.now()}`,
+          action_source: 'website',
+          event_source_url: 'https://www.flowyn.com.br/dashboard/pixels',
+          user_data: { client_user_agent: 'Flowyn token validation' },
+        }],
+      }),
       signal: AbortSignal.timeout(5000),
     })
     if (res.ok) return null
     const body = await res.json().catch(() => null)
-    const code = body?.error?.code
-    if (code === 190 || code === 200 || code === 10 || res.status === 400 || res.status === 403) {
-      return 'Token CAPI inválido ou sem permissão para este pixel. Confira no Gerenciador de Eventos.'
+    if (body?.error?.code === 190) {
+      return 'Token CAPI inválido ou expirado. Gere um novo no Gerenciador de Eventos (Configurações > API de Conversões) e tente de novo.'
     }
     return null
   } catch {
