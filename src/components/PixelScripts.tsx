@@ -60,8 +60,35 @@ export function PixelScripts({ pixels, planId, productId, value }: Props) {
 
   // Fire PageView on mount and register global purchase handler
   useEffect(() => {
+    // Garante o stub do fbq ANTES do init: o <Script afterInteractive> abaixo
+    // pode ainda não ter executado quando este efeito roda (corrida de
+    // hidratação). Sem o stub, window.fbq! lançava TypeError, o efeito morria
+    // sem retry e o pixel nunca inicializava no checkout — o Pixel Helper não
+    // via pixel nenhum, embora o CAPI pudesse registrar em outras visitas.
+    // Com o stub criado aqui, init/trackSingle entram na fila e o fbevents.js
+    // processa ao carregar; o Script abaixo vira no-op (if (f.fbq) return).
+    if (metaPixels.length > 0 && !window.fbq) {
+      const fbqStub = function (...args: unknown[]) {
+        const self = fbqStub as unknown as {
+          callMethod?: (...a: unknown[]) => void
+          queue: unknown[]
+        }
+        if (self.callMethod) self.callMethod(...args)
+        else self.queue.push(args)
+      } as unknown as FbqFunction & { queue: unknown[]; loaded: boolean; version: string; push: unknown }
+      fbqStub.queue = []
+      fbqStub.loaded = true
+      fbqStub.version = '2.0'
+      fbqStub.push = fbqStub
+      window.fbq = fbqStub
+      const script = document.createElement('script')
+      script.async = true
+      script.src = 'https://connect.facebook.net/en_US/fbevents.js'
+      const first = document.getElementsByTagName('script')[0]
+      first?.parentNode?.insertBefore(script, first)
+    }
+
     // Meta PageView — gera event_id para dedup com CAPI server-side
-    // Não checa window.fbq: o Meta pixel enfileira chamadas antes do script carregar
     metaPixels.forEach(p => {
       window.fbq!('init', p.pixel_id)
       const pageViewId = `pv_${crypto.randomUUID()}`
