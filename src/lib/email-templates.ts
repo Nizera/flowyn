@@ -7,19 +7,27 @@ const G = '#f97316'
 const DARK_BG = '#0a0a0a'
 const CARD_STYLE = `background:${DARK_BG};border-radius:20px;overflow:hidden;max-width:560px;width:100%;`
 
-function emailShell(content: string, title: string) {
+function emailShell(content: string, title: string, preheader?: string) {
   return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
+  <style>
+    @media only screen and (max-width:600px){
+      .email-card{border-radius:0 !important;}
+      .email-pad{padding-left:24px !important;padding-right:24px !important;}
+      .email-btn{display:block !important;padding-left:16px !important;padding-right:16px !important;}
+    }
+  </style>
 </head>
 <body style="margin:0;padding:0;background:#f4f4f5;font-family:'Segoe UI',Arial,sans-serif;">
+  ${preheader ? `<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeHtml(preheader)}</div>` : ''}
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 0;">
     <tr>
       <td align="center">
-        <table cellpadding="0" cellspacing="0" style="${CARD_STYLE}">
+        <table cellpadding="0" cellspacing="0" class="email-card" style="${CARD_STYLE}">
 
           <!-- Logo -->
           <tr>
@@ -52,6 +60,10 @@ function emailFooter() {
           <!-- Footer -->
           <tr>
             <td style="padding:24px 40px;text-align:center;">
+              <p style="color:rgba(255,255,255,0.35);font-size:12px;margin:0 0 8px;">
+                Precisa de ajuda? Fale com o suporte:
+                <a href="mailto:suporte@flowyn.com.br" style="color:${G};text-decoration:none;font-weight:700;">suporte@flowyn.com.br</a>
+              </p>
               <p style="color:rgba(255,255,255,0.25);font-size:12px;margin:0 0 4px;">
                 Você recebeu este e-mail porque realizou uma compra na plataforma Flowyn.
               </p>
@@ -94,33 +106,64 @@ export function deliveryEmail(opts: {
               </p>
               <p style="color:rgba(255,255,255,0.55);font-size:15px;line-height:1.65;margin:0 0 32px;">
                 Seu acesso a <strong style="color:#fff;">${safeProduct}</strong> est&aacute; pronto.
-                ${accessLinks.length > 0 ? 'Use os bot&otilde;es abaixo para acessar seu conte&uacute;do.' : ''}
-              </p>
-
-              ${accessLinks.length > 0 ?
-                accessLinks.map(link => `
-              <div style="margin-bottom: 12px;">
-                <a href="${escapeHtml(link.url)}"
-                   style="display:inline-block;background:${G};color:#0a0a0a;font-weight:800;font-size:16px;
-                          padding:16px 40px;border-radius:14px;text-decoration:none;letter-spacing:-0.02em;">
+                ${accessLinks.length > 0 ?
+                accessLinks.map((link, i) => {
+                  const primary = i === 0 && !link.isFile
+                  return `
+              <div style="margin-bottom:12px;">
+                <a href="${escapeHtml(link.url)}" class="email-btn"
+                   style="display:inline-block;${primary ? `background:${G};color:#0a0a0a;` : 'background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.16);'}font-weight:800;font-size:${primary ? 17 : 15}px;
+                          padding:${primary ? '18px 44px' : '14px 32px'};border-radius:14px;text-decoration:none;letter-spacing:-0.02em;">
                   ${escapeHtml(link.label)}
                 </a>
-              </div>`).join('')
+              </div>`
+                }).join('')
               : `
               <p style="color:rgba(255,255,255,0.4);font-size:14px;">
                 Seu acesso est&aacute; sendo processado. Em caso de d&uacute;vidas, entre em contato pelo suporte.
               </p>`}
 
               ${accessLinks.some(link => link.isFile) ? `
-              <p style="color:rgba(255,255,255,0.3);font-size:12px;margin-top:20px;">
-                &#9888;&#65039; Os links de arquivo expiram em <strong style="color:rgba(255,255,255,0.5);">48 horas</strong>.
-                Salve os arquivos ap&oacute;s o download.
-              </p>` : ''}
+              <div style="background:rgba(249,115,22,0.10);border:1px solid rgba(249,115,22,0.25);border-radius:12px;padding:14px 18px;margin-top:24px;">
+                <p style="color:rgba(255,255,255,0.65);font-size:13px;line-height:1.6;margin:0;">
+                  &#9200; Os links de download expiram em <strong style="color:#fff;">48 horas</strong>.
+                  Baixe e salve os arquivos no seu aparelho para acessar quando quiser.
+                </p>
+              </div>` : ''}
             </td>
           </tr>
           ${emailFooter()}`
 
-  return emailShell(content, `Seu acesso a ${productName}`)
+  return emailShell(content, `Seu acesso a ${productName}`, `Compra confirmada! Seu acesso a ${productName} está pronto.`)
+}
+
+
+export function deliveryEmailText(opts: {
+  customerName: string
+  productName: string
+  accessLinks: { label: string; url: string; isFile: boolean }[]
+}) {
+  const lines = [
+    'Flowyn — Compra confirmada!',
+    '',
+    `Olá, ${opts.customerName}!`,
+    '',
+    `Seu acesso a ${opts.productName} está pronto.`,
+    '',
+  ]
+  for (const link of opts.accessLinks) {
+    lines.push(`${link.label}:`)
+    lines.push(link.url)
+    lines.push('')
+  }
+  if (opts.accessLinks.some(link => link.isFile)) {
+    lines.push('Atenção: os links de download expiram em 48 horas. Baixe e salve os arquivos no seu aparelho.')
+    lines.push('')
+  }
+  lines.push('Precisa de ajuda? Fale com o suporte: suporte@flowyn.com.br')
+  lines.push('')
+  lines.push(`© ${new Date().getFullYear()} Flowyn. Todos os direitos reservados.`)
+  return lines.join('\n')
 }
 
 export function studentPasswordEmail(opts: {
@@ -278,7 +321,7 @@ export function supabaseConfirmSignup() {
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 0;">
     <tr>
       <td align="center">
-        <table cellpadding="0" cellspacing="0" style="${CARD_STYLE}">
+        <table cellpadding="0" cellspacing="0" class="email-card" style="${CARD_STYLE}">
 
           <!-- Logo -->
           <tr>
@@ -345,7 +388,7 @@ export function supabaseResetPassword() {
   <table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f4f5;padding:40px 0;">
     <tr>
       <td align="center">
-        <table cellpadding="0" cellspacing="0" style="${CARD_STYLE}">
+        <table cellpadding="0" cellspacing="0" class="email-card" style="${CARD_STYLE}">
 
           <!-- Logo -->
           <tr>

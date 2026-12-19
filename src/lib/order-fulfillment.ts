@@ -1,7 +1,7 @@
 import { sendWaOrderNotice } from '@/lib/wa-order-notices'
 import 'server-only'
 import { getResendClient } from '@/lib/resend'
-import { deliveryEmail, studentPasswordEmail } from '@/lib/email-templates'
+import { deliveryEmail, deliveryEmailText, studentPasswordEmail } from '@/lib/email-templates'
 import { getAppUrl } from '@/lib/app-url'
 import { createStudentPasswordSetupUrl, findAuthUserIdByEmail } from '@/lib/student-password-link'
 import { sendCapiEvent, sendCapiRefundEvent } from '@/lib/meta-capi'
@@ -37,7 +37,7 @@ type TemplateSession = {
 }
 
 async function sendEmailWithRetry(
-  params: { from: string; to: string; subject: string; html: string },
+  params: { from: string; to: string; subject: string; html: string; text?: string },
   supabase: SupabaseAdmin,
   orderId: string,
   eventType: string,
@@ -95,7 +95,7 @@ async function buildFileLinks(product: Product, supabase: SupabaseAdmin) {
         .createSignedUrl(path, 60 * 60 * 48)
 
       if (signed?.signedUrl) {
-        links.push({ label: path.split('/').pop() || 'Baixar Arquivo', url: signed.signedUrl, isFile: true })
+        links.push({ label: links.length > 0 ? `Baixar arquivo ${links.length + 1}` : 'Baixar arquivo', url: signed.signedUrl, isFile: true })
       } else {
         console.error(
           `[buildFileLinks] Failed to create signed URL for ${path}:`,
@@ -140,7 +140,7 @@ async function buildOrderBumpLinks(includesOrderBump: boolean | null | undefined
               .createSignedUrl(path, 60 * 60 * 48)
 
             if (signed?.signedUrl) {
-              links.push({ label: path.split('/').pop() || 'Baixar Order Bump', url: signed.signedUrl, isFile: true })
+              links.push({ label: links.length > 0 ? `Baixar arquivo bônus ${links.length + 1}` : 'Baixar arquivo bônus', url: signed.signedUrl, isFile: true })
             } else {
               console.error(
                 `[buildOrderBumpLinks] Failed to create signed URL for ${path}:`,
@@ -371,12 +371,17 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
       }, supabase, orderId, 'student_password_setup')
       if (!sent) throw new Error('Delivery email was not accepted')
     } else if (platformAccessUrl) {
-      const accessLinks = [{ label: 'Acessar na Flowyn', url: platformAccessUrl, isFile: false }, ...allFileLinks]
+      const accessLinks = [{ label: 'Acessar meu conteúdo', url: platformAccessUrl, isFile: false }, ...allFileLinks]
       const sent = await sendEmailWithRetry({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: deliveryCustomerEmail,
-        subject: `Seu acesso a "${product!.name}" esta pronto!`,
+        subject: `Seu acesso a "${product!.name}" está pronto!`,
         html: deliveryEmail({
+          customerName: deliveryCustomerName,
+          productName: product!.name,
+          accessLinks,
+        }),
+        text: deliveryEmailText({
           customerName: deliveryCustomerName,
           productName: product!.name,
           accessLinks,
@@ -397,7 +402,7 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
     const accessLinks: { label: string; url: string; isFile: boolean }[] = []
 
     if (product.delivery_url) {
-      accessLinks.push({ label: 'Acessar Conteudo', url: product.delivery_url, isFile: false })
+      accessLinks.push({ label: 'Acessar meu conteúdo', url: product.delivery_url, isFile: false })
     }
 
     accessLinks.push(...await buildFileLinks(product, supabase))
@@ -408,8 +413,13 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
       const sent = await sendEmailWithRetry({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: deliveryCustomerEmail,
-        subject: `Seu acesso a "${product.name}" esta pronto!`,
+        subject: `Seu acesso a "${product.name}" está pronto!`,
         html: deliveryEmail({
+          customerName: deliveryCustomerName,
+          productName: product.name,
+          accessLinks,
+        }),
+        text: deliveryEmailText({
           customerName: deliveryCustomerName,
           productName: product.name,
           accessLinks,

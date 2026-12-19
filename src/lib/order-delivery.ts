@@ -1,7 +1,7 @@
 import 'server-only'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { deliveryEmail, studentPasswordEmail } from '@/lib/email-templates'
+import { deliveryEmail, deliveryEmailText, studentPasswordEmail } from '@/lib/email-templates'
 import { getAppUrl } from '@/lib/app-url'
 import { getResendClient } from '@/lib/resend'
 import { createStudentPasswordSetupUrl, findAuthUserIdByEmail } from '@/lib/student-password-link'
@@ -16,7 +16,7 @@ type Product = {
   deliverable_file_paths?: string[] | null
 }
 
-async function sendEmailSafe(params: { from: string; to: string; subject: string; html: string }) {
+async function sendEmailSafe(params: { from: string; to: string; subject: string; html: string; text?: string }) {
   const resend = getResendClient()
   if (!resend) return false
 
@@ -40,7 +40,7 @@ async function buildFileLinks(product: Product, supabase: SupabaseClient) {
     for (const path of product.deliverable_file_paths) {
       const { data: signed } = await supabase.storage.from('product-files').createSignedUrl(path, 60 * 60 * 48)
       if (signed?.signedUrl) {
-        links.push({ label: path.split('/').pop() || 'Baixar arquivo', url: signed.signedUrl, isFile: true })
+        links.push({ label: links.length > 0 ? `Baixar arquivo ${links.length + 1}` : 'Baixar arquivo', url: signed.signedUrl, isFile: true })
       }
     }
   }
@@ -65,7 +65,7 @@ async function buildBumpLinks(orderId: string, product: Product, supabase: Supab
     for (const path of paths || []) {
       const { data: signed } = await supabase.storage.from('product-files').createSignedUrl(path, 60 * 60 * 48)
       if (signed?.signedUrl) {
-        links.push({ label: path.split('/').pop() || 'Baixar order bump', url: signed.signedUrl, isFile: true })
+        links.push({ label: links.length > 0 ? `Baixar arquivo bônus ${links.length + 1}` : 'Baixar arquivo bônus', url: signed.signedUrl, isFile: true })
       }
     }
   }
@@ -206,12 +206,17 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
         })
       }
     } else {
-      const accessLinks = [{ label: 'Acessar na Flowyn', url: learnUrl, isFile: false }, ...allFileLinks]
+      const accessLinks = [{ label: 'Acessar meu conteúdo', url: learnUrl, isFile: false }, ...allFileLinks]
       await sendEmailSafe({
         from: 'Flowyn <noreply@flowyn.com.br>',
         to: customer.customer_email,
-        subject: `Seu acesso a "${product.name}" esta pronto!`,
+        subject: `Seu acesso a "${product.name}" está pronto!`,
         html: deliveryEmail({
+          customerName: customer.customer_name,
+          productName: product.name,
+          accessLinks,
+        }),
+        text: deliveryEmailText({
           customerName: customer.customer_name,
           productName: product.name,
           accessLinks,
@@ -227,7 +232,7 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
 
   const accessLinks: { label: string; url: string; isFile: boolean }[] = []
   if (product.delivery_url) {
-    accessLinks.push({ label: 'Acessar conteudo', url: product.delivery_url, isFile: false })
+    accessLinks.push({ label: 'Acessar meu conteúdo', url: product.delivery_url, isFile: false })
   }
 
   accessLinks.push(...await buildFileLinks(product, supabase))
@@ -238,8 +243,13 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
   await sendEmailSafe({
     from: 'Flowyn <noreply@flowyn.com.br>',
     to: customer.customer_email,
-    subject: `Seu acesso a "${product.name}" esta pronto!`,
+    subject: `Seu acesso a "${product.name}" está pronto!`,
     html: deliveryEmail({
+      customerName: customer.customer_name,
+      productName: product.name,
+      accessLinks,
+    }),
+        text: deliveryEmailText({
       customerName: customer.customer_name,
       productName: product.name,
       accessLinks,
