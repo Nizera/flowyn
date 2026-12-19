@@ -826,31 +826,31 @@ export default function CampaignManagementPageInner() {
             {/* Date Picker */}
             <div className="relative">
               <button onClick={() => { setShowDatePicker(!showDatePicker); setShowColumnMenu(false) }}
-                className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-foreground bg-card border border-border rounded-lg hover:bg-surface transition-colors">
+                className="flex min-h-11 items-center gap-2 whitespace-nowrap rounded-xl border border-border bg-card px-3 py-2 text-sm font-medium text-foreground transition-colors hover:bg-surface sm:min-h-9 sm:rounded-lg sm:py-1.5">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
                 {formatDateRange()}
                 <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
               </button>
               {showDatePicker && (
-                <div className="absolute top-full left-0 mt-1 w-72 bg-card border border-border rounded-xl shadow-lg z-50 p-4">
-                  <div className="flex gap-2 mb-4">
-                    <div className="flex-1">
-                      <label className="block text-xs font-medium text-muted mb-1">De</label>
+                <div className="flowyn-glass-popover absolute left-0 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-border bg-card p-4 shadow-xl max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:w-auto sm:w-80">
+                  <div className="mb-4 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+                    <div className="min-w-0">
+                      <label className="mb-1.5 block text-xs font-semibold text-muted">De</label>
                       <input type="date" value={dateRange.from}
                         onChange={e => setDateRange(prev => ({ ...prev, from: e.target.value }))}
-                        className="w-full px-3 py-1.5 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                        className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm" />
                     </div>
-                    <div className="flex-1">
-                      <label className="block text-xs font-medium text-muted mb-1">Ate</label>
+                    <div className="min-w-0">
+                      <label className="mb-1.5 block text-xs font-semibold text-muted">Ate</label>
                       <input type="date" value={dateRange.to}
                         onChange={e => setDateRange(prev => ({ ...prev, to: e.target.value }))}
-                        className="w-full px-3 py-1.5 text-sm border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                        className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm" />
                     </div>
                   </div>
                   <div className="border-t border-border pt-3 space-y-1">
                     {DATE_PRESETS.map(preset => (
                       <button key={preset.label} onClick={() => applyDatePreset(preset)}
-                        className="w-full text-left px-3 py-2 text-sm text-foreground hover:bg-surface rounded-lg transition-colors">
+                        className="flex min-h-11 w-full items-center rounded-xl px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-surface sm:min-h-9 sm:rounded-lg">
                         {preset.label}
                       </button>
                     ))}

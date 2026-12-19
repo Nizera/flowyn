@@ -347,7 +347,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 /* ── Flowyn Glass (app logado) ─────────────────────────────────────────────
    Identidade da logo: azul-noite + gradiente laranja→âmbar, wordmark branco
-   itálico. Exatamente dois temas: escuro (principal) e claro. O escopo
+   itálico (logo só na sidebar, sem fundo com logo). Exatamente dois temas: escuro (principal) e claro. O escopo
    .flowyn-glass só existe no shell logado (AppLayoutUI); landing, login e
    checkout (force-light) não são afetados. */
 .flowyn-glass {
@@ -376,6 +376,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   --color-chart-funnel-5: #059669;
   --glass-shadow: 0 18px 40px rgba(11, 18, 38, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.65);
   --glass-panel: rgba(255, 255, 255, 0.62);
+  --glass-popover: #ffffff;
   position: relative;
   isolation: isolate;
   background:
@@ -412,6 +413,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   --color-chart-funnel-5: #34d399;
   --glass-shadow: 0 18px 44px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --glass-panel: rgba(3, 9, 34, 0.58);
+  --glass-popover: #050a24;
   background:
     radial-gradient(560px 340px at 6% -10%, rgba(255, 90, 0, 0.42), transparent 65%),
     radial-gradient(620px 380px at 98% -6%, rgba(255, 165, 0, 0.24), transparent 65%),
@@ -420,26 +422,13 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   background-attachment: fixed;
 }
 
-/* Fitas do “F” da logo real como elemento gráfico sutil de fundo */
-.flowyn-glass-ribbons {
-  position: fixed;
-  top: 72px;
-  right: -140px;
-  width: 560px;
-  height: 140px;
-  background: url("/brand/logo-black-transparent.png") no-repeat center / contain;
-  opacity: 0.05;
-  pointer-events: none;
-  z-index: 0;
-}
-.dark .flowyn-glass-ribbons {
-  background-image: url("/brand/logo-white-transparent.png");
-  opacity: 0.10;
-}
-.flowyn-glass > *:not(.flowyn-glass-ribbons):not(.fixed):not(.sticky) {
-  position: relative;
-  z-index: 1;
-}
+/* Inputs de data seguem o tema ativo (claro/escuro), sem forçar dark */
+.flowyn-glass { color-scheme: light; }
+.dark .flowyn-glass { color-scheme: dark; }
+.flowyn-glass input[type="date"] { color-scheme: light; }
+.dark .flowyn-glass input[type="date"] { color-scheme: dark; }
+.flowyn-glass input[type="date"]::-webkit-calendar-picker-indicator { filter: none; }
+.dark .flowyn-glass input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.7); }
 
 /* Painéis de vidro: sidebar, header, dropdowns e cards das telas logadas */
 .flowyn-glass .flowyn-glass-panel,
@@ -451,6 +440,15 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .flowyn-glass .flowyn-glass-panel {
   background: var(--glass-panel);
 }
+/* Popovers (filtros de data/campanhas): fundo sólido para leitura
+   sobre os cards, sempre acima do conteúdo da tela */
+.flowyn-glass .flowyn-glass-popover {
+  background: var(--glass-popover);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+}
+.flowyn-glass main > div > * { position: relative; }
+.flowyn-glass main > div > *:focus-within { z-index: 60; }
 
 /* Navegação: hover translúcido e item ativo no gradiente da logo */
 .flowyn-glass .flowyn-nav-item:hover {
