@@ -203,7 +203,8 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
 
   if (isLearningExperience) {
     return (
-      <main className="min-h-screen overflow-x-hidden bg-[#070809] text-white">
+      <main className="flowyn-glass min-h-screen overflow-x-hidden bg-[#070809] text-white">
+        <div className="flowyn-glass-ribbons" aria-hidden="true" />
         {children}
       </main>
     )
@@ -212,7 +213,8 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
   const sidebarWidth = sidebarCollapsed ? SIDEBAR_WIDTH_COLLAPSED : SIDEBAR_WIDTH_EXPANDED
 
   return (
-    <div className="relative flex min-h-screen flex-col bg-background text-foreground md:flex-row">
+    <div className="flowyn-glass relative flex min-h-screen flex-col bg-background text-foreground md:flex-row">
+      <div className="flowyn-glass-ribbons" aria-hidden="true" />
       <div className="hidden shrink-0 md:block" style={{ width: sidebarWidth }} />
 
       <div className="fixed inset-y-0 left-0 z-40 hidden md:flex" style={{ width: sidebarWidth }}>
@@ -249,7 +251,7 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
       </AnimatePresence>
 
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur-xl md:px-8">
+        <header className="flowyn-glass-panel sticky top-0 z-30 flex h-20 items-center justify-between border-b border-border px-4 md:px-8">
           <div className="flex min-w-0 items-center gap-4">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
@@ -258,7 +260,7 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
               <Menu className="h-6 w-6" />
             </button>
             <div className="min-w-0">
-              <h1 className="truncate text-xl font-black text-foreground md:text-2xl">{page.title}</h1>
+              <h1 className="truncate text-xl font-black italic tracking-tight text-foreground md:text-2xl">{page.title}</h1>
               <p className="mt-0.5 truncate text-sm text-muted">{page.subtitle}</p>
             </div>
           </div>
@@ -279,7 +281,7 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -8, scale: 0.96 }}
                     transition={{ duration: 0.15, ease: 'easeOut' }}
-                    className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+                    className="flowyn-glass-panel absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-border shadow-xl"
                   >
                     <div className="flex items-center justify-between border-b border-border px-4 py-3">
                       <span className="text-sm font-black text-foreground">Notificacoes</span>

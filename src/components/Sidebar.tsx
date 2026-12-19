@@ -120,7 +120,7 @@ export function Sidebar({ profile }: { profile: SidebarProfile }) {
 
   return (
     <>
-      <aside className={`flex h-screen flex-col border-r border-border bg-background transition-all duration-300 ${collapsed ? 'w-[72px]' : 'w-64'}`}>
+      <aside className={`flowyn-glass-panel flex h-screen flex-col border-r border-border transition-all duration-300 ${collapsed ? 'w-[72px]' : 'w-64'}`}>
         <Link href="/dashboard" className={`flex h-20 shrink-0 items-center border-b border-border px-4 ${collapsed ? 'justify-center' : 'justify-start'}`}>
           {collapsed ? (
             <img src="/brand/favicon.png" alt="Flowyn" className="h-9 w-9 object-contain" />
@@ -146,13 +146,12 @@ export function Sidebar({ profile }: { profile: SidebarProfile }) {
                       data-tour={item.href === '/dashboard/products/new' ? 'tour-create-product' : item.href === '/dashboard/products' ? 'tour-my-products' : item.href === '/dashboard/settings/payments' ? 'tour-payments' : item.href === '/dashboard/ads' ? 'tour-meta-ads' : undefined}
                       onMouseEnter={(e) => showTooltip(item.label, e)}
                       onMouseLeave={hideTooltip}
-                      className={`relative flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
+                      className={`flowyn-nav-item relative flex h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
                         active
-                          ? 'bg-primary/10 text-primary'
-                          : 'text-muted hover:bg-surface hover:text-foreground'
+                          ? 'flowyn-nav-active'
+                          : 'text-muted hover:text-foreground'
                       } ${collapsed ? 'justify-center' : ''}`}
                     >
-                      {active && <span className="absolute left-0 h-6 w-1 rounded-r-full bg-gradient-to-r from-orange-500 to-amber-500" />}
                       <Icon className="h-5 w-5 shrink-0" />
                       {!collapsed && <span>{item.label}</span>}
                     </Link>
@@ -168,7 +167,7 @@ export function Sidebar({ profile }: { profile: SidebarProfile }) {
             onClick={toggleCollapsed}
             onMouseEnter={(e) => showTooltip(collapsed ? 'Expandir menu' : 'Recolher menu', e)}
             onMouseLeave={hideTooltip}
-            className={`relative flex h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted transition hover:bg-surface hover:text-foreground ${collapsed ? 'justify-center' : ''}`}
+            className={`flowyn-nav-item relative flex h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-muted transition hover:text-foreground ${collapsed ? 'justify-center' : ''}`}
           >
             {collapsed ? (
               <PanelLeftOpen className="h-5 w-5 shrink-0" />
