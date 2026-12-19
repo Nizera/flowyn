@@ -6,6 +6,7 @@ import { getAppUrl } from '@/lib/app-url'
 import { getResendClient } from '@/lib/resend'
 import { createStudentPasswordSetupUrl, findAuthUserIdByEmail } from '@/lib/student-password-link'
 import { isAccessProduct } from '@/lib/order-fulfillment'
+import { withSiblingCode } from '@/lib/sibling-delivery'
 
 type Product = {
   id: string
@@ -77,7 +78,7 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
   const { data: order } = await supabase
     .from('orders')
     .select(`
-      id, status,
+      id, status, includes_order_bump,
       product:products(id, name, product_type, delivery_type, delivery_url, deliverable_file_paths)
     `)
     .eq('id', orderId)
@@ -231,8 +232,16 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
   if (!hasContent) return { sent: false, reason: 'no_content' as const }
 
   const accessLinks: { label: string; url: string; isFile: boolean }[] = []
-  if (product.delivery_url) {
-    accessLinks.push({ label: 'Acessar meu conteúdo', url: product.delivery_url, isFile: false })
+  // Bump de irmão (Histórias de Natal): botão com os dois códigos + aviso.
+  const sibling = product.delivery_url
+    ? withSiblingCode(product.delivery_url, (order as { includes_order_bump?: boolean | null }).includes_order_bump)
+    : null
+  if (sibling) {
+    accessLinks.push({
+      label: sibling.note ? 'Acessar meus 2 livrinhos' : 'Acessar meu conteúdo',
+      url: sibling.url,
+      isFile: false,
+    })
   }
 
   accessLinks.push(...await buildFileLinks(product, supabase))
@@ -248,11 +257,13 @@ export async function resendOrderDelivery(supabase: SupabaseClient, orderId: str
       customerName: customer.customer_name,
       productName: product.name,
       accessLinks,
+      extraNote: sibling?.note,
     }),
         text: deliveryEmailText({
       customerName: customer.customer_name,
       productName: product.name,
       accessLinks,
+      extraNote: sibling?.note,
     }),
   })
 

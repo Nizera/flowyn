@@ -78,8 +78,9 @@ export function deliveryEmail(opts: {
   customerName: string
   productName: string
   accessLinks: { label: string; url: string; isFile: boolean }[]
+  extraNote?: string
 }) {
-  const { customerName, productName, accessLinks } = opts
+  const { customerName, productName, accessLinks, extraNote } = opts
   const safeName = escapeHtml(customerName)
   const safeProduct = escapeHtml(productName)
 
@@ -123,6 +124,13 @@ export function deliveryEmail(opts: {
                 Seu acesso est&aacute; sendo processado. Em caso de d&uacute;vidas, entre em contato pelo suporte.
               </p>`}
 
+              ${extraNote ? `
+              <div style="background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.30);border-radius:12px;padding:16px 18px;margin-top:20px;text-align:left;">
+                <p style="color:rgba(255,255,255,0.80);font-size:14px;line-height:1.65;margin:0;">
+                  &#127873; ${escapeHtml(extraNote)}
+                </p>
+              </div>` : ''}
+
               ${accessLinks.some(link => link.isFile) ? `
               <div style="background:rgba(249,115,22,0.10);border:1px solid rgba(249,115,22,0.25);border-radius:12px;padding:14px 18px;margin-top:24px;">
                 <p style="color:rgba(255,255,255,0.65);font-size:13px;line-height:1.6;margin:0;">
@@ -142,6 +150,7 @@ export function deliveryEmailText(opts: {
   customerName: string
   productName: string
   accessLinks: { label: string; url: string; isFile: boolean }[]
+  extraNote?: string
 }) {
   const lines = [
     'Flowyn — Compra confirmada!',
@@ -151,6 +160,10 @@ export function deliveryEmailText(opts: {
     `Seu acesso a ${opts.productName} está pronto.`,
     '',
   ]
+  if (opts.extraNote) {
+    lines.push(opts.extraNote)
+    lines.push('')
+  }
   for (const link of opts.accessLinks) {
     lines.push(`${link.label}:`)
     lines.push(link.url)

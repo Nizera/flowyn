@@ -11,6 +11,7 @@ import { sendWebhook } from '@/lib/webhooks'
 import { sendPushToProducer } from '@/lib/push'
 import { confirmCouponReservationForOrder } from '@/lib/coupon-checkout'
 import { isStaticPixOrder } from '@/lib/wa-static-pix'
+import { withSiblingCode } from '@/lib/sibling-delivery'
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 
@@ -401,8 +402,17 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
 
     const accessLinks: { label: string; url: string; isFile: boolean }[] = []
 
-    if (product.delivery_url) {
-      accessLinks.push({ label: 'Acessar meu conteúdo', url: product.delivery_url, isFile: false })
+    // Bump de irmão (Histórias de Natal): o botão já leva os dois códigos e
+    // o e-mail avisa que são dois livrinhos. Sem bump, link e texto intactos.
+    const sibling = product.delivery_url
+      ? withSiblingCode(product.delivery_url, orderData.includes_order_bump)
+      : null
+    if (sibling) {
+      accessLinks.push({
+        label: sibling.note ? 'Acessar meus 2 livrinhos' : 'Acessar meu conteúdo',
+        url: sibling.url,
+        isFile: false,
+      })
     }
 
     accessLinks.push(...await buildFileLinks(product, supabase))
@@ -418,11 +428,13 @@ async function deliverPaidOrder(supabase: SupabaseAdmin, orderData: PaidOrder) {
           customerName: deliveryCustomerName,
           productName: product.name,
           accessLinks,
+          extraNote: sibling?.note,
         }),
         text: deliveryEmailText({
           customerName: deliveryCustomerName,
           productName: product.name,
           accessLinks,
+          extraNote: sibling?.note,
         }),
       }, supabase, orderId, 'delivery_access')
       if (!sent) throw new Error('Delivery email was not accepted')
