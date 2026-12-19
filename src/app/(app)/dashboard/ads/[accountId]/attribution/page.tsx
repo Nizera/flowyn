@@ -235,29 +235,29 @@ export default function AttributionPage() {
       </div>
 
       {/* Date filter */}
-      <div className="flex items-end gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
-        <div>
-          <label className="mb-1 block text-xs font-bold text-muted">Data inicial</label>
+      <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-sm sm:flex-row sm:items-end sm:gap-4">
+        <div className="w-full sm:w-auto">
+          <label className="mb-1.5 block text-xs font-bold text-muted">Data inicial</label>
           <input
             type="date"
             value={startDate}
             onChange={e => setStartDate(e.target.value)}
-            className="rounded-lg border border-border px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:w-auto sm:rounded-lg sm:text-sm"
           />
         </div>
-        <div>
-          <label className="mb-1 block text-xs font-bold text-muted">Data final</label>
+        <div className="w-full sm:w-auto">
+          <label className="mb-1.5 block text-xs font-bold text-muted">Data final</label>
           <input
             type="date"
             value={endDate}
             onChange={e => setEndDate(e.target.value)}
-            className="rounded-lg border border-border px-3 py-2 text-sm text-foreground focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:w-auto sm:rounded-lg sm:text-sm"
           />
         </div>
         <button
           onClick={() => { fetchAttribution(); fetchUtmReport(utmDimension) }}
           disabled={loading}
-          className="rounded-xl bg-blue-600 px-5 py-2 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+          className="min-h-11 w-full rounded-xl bg-gradient-to-r from-[#ff5a00] to-[#ffa500] px-5 py-2 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:min-h-10 sm:w-auto"
         >
           {loading ? 'Carregando...' : 'Filtrar'}
         </button>

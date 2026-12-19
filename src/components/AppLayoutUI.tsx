@@ -204,7 +204,6 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
   if (isLearningExperience) {
     return (
       <main className="flowyn-glass min-h-screen overflow-x-hidden bg-[#070809] text-white">
-        <div className="flowyn-glass-ribbons" aria-hidden="true" />
         {children}
       </main>
     )
@@ -214,7 +213,6 @@ export function AppLayoutUI({ children, profile, subscription, notifications: in
 
   return (
     <div className="flowyn-glass relative flex min-h-screen flex-col bg-background text-foreground md:flex-row">
-      <div className="flowyn-glass-ribbons" aria-hidden="true" />
       <div className="hidden shrink-0 md:block" style={{ width: sidebarWidth }} />
 
       <div className="fixed inset-y-0 left-0 z-40 hidden md:flex" style={{ width: sidebarWidth }}>

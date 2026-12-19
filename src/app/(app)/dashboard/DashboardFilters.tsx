@@ -122,17 +122,17 @@ export function DashboardFilters({
   const hasDraftFilter = draftCampaigns !== null && draftCampaigns.size > 0
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
       {/* Date Presets */}
-      <div className="flex max-w-full items-center gap-1 overflow-x-auto pb-1 -mb-1" role="group" aria-label="Período">
+      <div className="grid grid-cols-3 gap-1.5 [&>*:last-child]:col-span-3 sm:flex sm:flex-wrap sm:items-center sm:gap-1 sm:[&>*:last-child]:col-span-1" role="group" aria-label="Período">
         {DATE_PRESETS.map(preset => (
           <button
             key={preset.label}
             aria-pressed={activePreset?.label === preset.label}
             onClick={() => onDateRangeChange(applyDatePreset(preset))}
-            className={`min-h-9 shrink-0 whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${
+            className={`flex min-h-11 items-center justify-center rounded-xl px-2 py-2 text-center text-[13px] font-bold leading-tight transition-colors sm:min-h-9 sm:whitespace-nowrap sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-xs ${
               activePreset?.label === preset.label
-                ? 'bg-orange-600 text-white'
+                ? 'bg-gradient-to-r from-[#ff5a00] to-[#ffa500] text-white shadow-[0_8px_20px_rgba(255,106,0,0.28)]'
                 : 'bg-card text-muted border border-border hover:bg-surface hover:text-foreground'
             }`}
           >
@@ -141,54 +141,55 @@ export function DashboardFilters({
         ))}
       </div>
 
+      <div className="flex items-stretch gap-2 sm:contents">
       {/* Custom Date Range */}
-      <div className="relative" ref={dateRef}>
+      <div className="relative min-w-0 flex-1 sm:flex-none" ref={dateRef}>
         <button
           aria-haspopup="dialog"
           aria-expanded={showDatePicker}
           onClick={() => { setShowDatePicker(!showDatePicker); setShowCampaignPicker(false) }}
-          className="flex min-h-9 items-center gap-2 px-3 py-1.5 text-xs font-bold text-muted bg-card border border-border rounded-lg hover:bg-surface hover:text-foreground transition-colors"
+          className="flex min-h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-border bg-card px-3 py-2 text-[13px] font-bold text-muted transition-colors hover:bg-surface hover:text-foreground sm:min-h-9 sm:w-auto sm:rounded-lg sm:py-1.5 sm:text-xs"
         >
-          <Calendar className="w-3.5 h-3.5" />
+          <Calendar className="h-4 w-4 shrink-0" />
           {formatDateRange(dateRange.from, dateRange.to)}
           <ChevronDown className="w-3 h-3" />
         </button>
         {showDatePicker && (
-          <div role="dialog" aria-label="Período personalizado" className="absolute top-full left-0 mt-1 w-80 max-w-[calc(100vw-2rem)] bg-card border border-border rounded-xl shadow-xl z-50 p-5 overflow-hidden">
+          <div role="dialog" aria-label="Período personalizado" className="flowyn-glass-popover absolute left-0 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-xl max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:w-auto sm:w-80 sm:p-5">
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Período personalizado</p>
-            <div className="flex gap-2 mb-5">
-              <div className="flex-1 min-w-0">
-                <label htmlFor="dashboard-date-from" className="block text-[11px] font-semibold text-muted mb-1.5">De</label>
+            <div className="mb-5 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor="dashboard-date-from" className="mb-1.5 block text-xs font-semibold text-muted">De</label>
                 <input
                   id="dashboard-date-from"
                   type="date"
                   value={dateRange.from}
                   onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, from: e.target.value }) }}
-                  className="w-full px-2.5 py-2 text-[13px] border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 bg-background text-foreground [color-scheme:dark]"
+                  className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
                 />
               </div>
-              <div className="flex-1 min-w-0">
-                <label htmlFor="dashboard-date-to" className="block text-[11px] font-semibold text-muted mb-1.5">Até</label>
+              <div className="min-w-0">
+                <label htmlFor="dashboard-date-to" className="mb-1.5 block text-xs font-semibold text-muted">Até</label>
                 <input
                   id="dashboard-date-to"
                   type="date"
                   value={dateRange.to}
                   onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, to: e.target.value }) }}
-                  className="w-full px-2.5 py-2 text-[13px] border border-border rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 bg-background text-foreground [color-scheme:dark]"
+                  className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
                 />
               </div>
             </div>
             <div className="border-t border-border pt-3">
               <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Atalhos</p>
-              <div className="grid grid-cols-2 gap-1">
+              <div className="grid grid-cols-2 gap-1.5">
                 {DATE_PRESETS.map(preset => (
                   <button
                     key={preset.label}
                     onClick={() => { onDateRangeChange(applyDatePreset(preset)); setShowDatePicker(false) }}
                     aria-pressed={activePreset?.label === preset.label}
-                    className={`min-h-9 text-left px-3 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`flex min-h-11 items-center rounded-xl px-3 py-2 text-left text-[13px] font-semibold leading-tight transition-colors sm:min-h-9 sm:rounded-lg sm:text-xs ${
                       activePreset?.label === preset.label
-                        ? 'bg-orange-600 text-white'
+                        ? 'bg-gradient-to-r from-[#ff5a00] to-[#ffa500] text-white'
                         : 'text-foreground hover:bg-surface'
                     }`}
                   >
@@ -206,18 +207,18 @@ export function DashboardFilters({
 
       {/* Campaign Selector */}
       {campaigns.length > 0 && (
-        <div className="relative" ref={campaignRef}>
+        <div className="relative min-w-0 flex-1 sm:flex-none" ref={campaignRef}>
           <button
             aria-haspopup="dialog"
             aria-expanded={showCampaignPicker}
             onClick={toggleCampaignPicker}
-            className={`flex min-h-9 items-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-colors ${
+            className={`flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-[13px] font-bold transition-colors sm:min-h-9 sm:w-auto sm:rounded-lg sm:py-1.5 sm:text-xs ${
               hasCampaignFilter
-                ? 'bg-orange-600 text-white'
+                ? 'bg-gradient-to-r from-[#ff5a00] to-[#ffa500] text-white shadow-[0_8px_20px_rgba(255,106,0,0.28)]'
                 : 'bg-card text-muted border border-border hover:bg-surface hover:text-foreground'
             }`}
           >
-            <span className="max-w-[140px] truncate">
+            <span className="min-w-0 truncate sm:max-w-[140px]">
               {hasCampaignFilter
                 ? `${selectedCampaigns.size} campanha${selectedCampaigns.size > 1 ? 's' : ''}`
                 : 'Todas as campanhas'}
@@ -225,12 +226,12 @@ export function DashboardFilters({
             <ChevronDown className="w-3 h-3" />
           </button>
           {showCampaignPicker && (
-            <div role="dialog" aria-label="Selecionar campanhas" className="absolute top-full left-0 mt-1 w-72 max-w-[calc(100vw-2rem)] bg-card border border-border rounded-xl shadow-lg z-50 overflow-hidden">
+            <div role="dialog" aria-label="Selecionar campanhas" className="flowyn-glass-popover absolute right-0 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl border border-border bg-card shadow-xl max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:w-auto sm:left-0 sm:right-auto sm:w-72">
               <div className="py-2 max-h-64 overflow-y-auto">
                 <button
                   aria-pressed={!hasDraftFilter}
                   onClick={() => setDraftCampaigns(null)}
-                  className="w-full min-h-10 flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition-colors text-left"
+                  className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
                 >
                   <span className={`w-4 h-4 rounded border flex items-center justify-center ${
                     !hasDraftFilter ? 'bg-orange-500 border-orange-500' : 'border-border'
@@ -256,7 +257,7 @@ export function DashboardFilters({
                       }}
                       aria-pressed={isSelected}
                       title={c.name || c.campaign_id}
-                      className="w-full min-h-10 flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-surface transition-colors text-left"
+                      className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
                     >
                       <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                         isSelected ? 'bg-orange-500 border-orange-500' : 'border-border'
@@ -277,13 +278,13 @@ export function DashboardFilters({
                 <div className="flex items-center gap-2">
                   <button
                     onClick={cancelCampaigns}
-                    className="min-h-9 px-3 py-1.5 text-xs font-bold text-muted rounded-lg hover:bg-surface hover:text-foreground transition-colors"
+                    className="min-h-11 rounded-xl px-4 py-2 text-[13px] font-bold text-muted transition-colors hover:bg-surface hover:text-foreground sm:min-h-9 sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-xs"
                   >
                     Cancelar
                   </button>
                   <button
                     onClick={applyCampaigns}
-                    className="min-h-9 px-3 py-1.5 text-xs font-bold bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors"
+                    className="min-h-11 rounded-xl bg-gradient-to-r from-[#ff5a00] to-[#ffa500] px-4 py-2 text-[13px] font-bold text-white transition-opacity hover:opacity-90 sm:min-h-9 sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-xs"
                   >
                     Aplicar
                   </button>
@@ -301,12 +302,13 @@ export function DashboardFilters({
             onDateRangeChange(getDefaultDateRange())
             onCampaignsChange(null)
           }}
-          className="flex min-h-9 items-center gap-1 px-2 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors"
+          className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-[13px] font-bold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-400 sm:min-h-9 sm:rounded-lg sm:px-2 sm:py-1.5 sm:text-xs"
         >
           <X className="w-3 h-3" />
           Limpar
         </button>
       )}
+      </div>
     </div>
   )
 }
