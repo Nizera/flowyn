@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Calendar, ChevronDown, Check, X } from 'lucide-react'
 
 function todayBr(): string {
@@ -50,6 +50,90 @@ function applyDatePreset(preset: typeof DATE_PRESETS[number]): { from: string; t
   }
   // Inclusivo: "Últimos 7 dias" = hoje e os 6 anteriores.
   return { from: addDays(today, -((preset.days as number) - 1)), to: today }
+}
+
+
+// Aba deslizante dos presets de período: um indicador em gradiente
+// laranja→âmbar desliza (260ms) até o preset ativo, medido pela posição
+// real do botão (funciona na grade mobile e na linha desktop, sem deslocar
+// o layout). Sem preset ativo (período personalizado) o indicador some.
+// A lógica de filtro/datas não muda: só o fundo do botão ativo vira o pill.
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+function PresetGroup({
+  activeLabel,
+  onSelect,
+  containerClassName,
+  buttonClassName,
+  ariaLabel,
+}: {
+  activeLabel: string | undefined
+  onSelect: (preset: typeof DATE_PRESETS[number]) => void
+  containerClassName: string
+  buttonClassName: string
+  ariaLabel: string
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const [pill, setPill] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  // Só anima depois da primeira medição, para não deslizar vindo do canto.
+  const [ready, setReady] = useState(false)
+  const activeIndex = DATE_PRESETS.findIndex(preset => preset.label === activeLabel)
+
+  useIsomorphicLayoutEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+    function measure() {
+      const button = activeIndex >= 0 ? buttonRefs.current[activeIndex] : null
+      if (!button) {
+        setPill(null)
+        return
+      }
+      setPill({
+        left: button.offsetLeft,
+        top: button.offsetTop,
+        width: button.offsetWidth,
+        height: button.offsetHeight,
+      })
+    }
+    measure()
+    const frame = requestAnimationFrame(() => setReady(true))
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    window.addEventListener('resize', measure)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [activeIndex])
+
+  return (
+    <div ref={containerRef} className={`relative ${containerClassName}`} role="group" aria-label={ariaLabel}>
+      <span
+        aria-hidden="true"
+        className="flowyn-preset-pill"
+        data-ready={ready || undefined}
+        style={pill ? { ...pill, opacity: 1 } : { opacity: 0 }}
+      />
+      {DATE_PRESETS.map((preset, index) => {
+        const isActive = preset.label === activeLabel
+        return (
+          <button
+            key={preset.label}
+            ref={element => { buttonRefs.current[index] = element }}
+            aria-pressed={isActive}
+            onClick={() => onSelect(preset)}
+            className={`relative z-10 transition-colors duration-200 ${buttonClassName} ${
+              isActive ? 'text-white' : 'text-muted hover:bg-surface/70 hover:text-foreground'
+            }`}
+          >
+            {preset.label}
+          </button>
+        )
+      })}
+    </div>
+  )
 }
 
 type CampaignOption = { campaign_id: string; name: string }
@@ -124,22 +208,13 @@ export function DashboardFilters({
   return (
     <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
       {/* Date Presets */}
-      <div className="grid grid-cols-3 gap-1.5 [&>*:last-child]:col-span-3 sm:flex sm:flex-wrap sm:items-center sm:gap-1 sm:[&>*:last-child]:col-span-1" role="group" aria-label="Período">
-        {DATE_PRESETS.map(preset => (
-          <button
-            key={preset.label}
-            aria-pressed={activePreset?.label === preset.label}
-            onClick={() => onDateRangeChange(applyDatePreset(preset))}
-            className={`flex min-h-11 items-center justify-center rounded-xl px-2 py-2 text-center text-[13px] font-bold leading-tight transition-colors sm:min-h-9 sm:whitespace-nowrap sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-xs ${
-              activePreset?.label === preset.label
-                ? 'bg-gradient-to-r from-[#ff5a00] to-[#ffa500] text-white shadow-[0_8px_20px_rgba(255,106,0,0.28)]'
-                : 'bg-card text-muted border border-border hover:bg-surface hover:text-foreground'
-            }`}
-          >
-            {preset.label}
-          </button>
-        ))}
-      </div>
+      <PresetGroup
+        activeLabel={activePreset?.label}
+        onSelect={preset => onDateRangeChange(applyDatePreset(preset))}
+        ariaLabel="Período"
+        containerClassName="grid grid-cols-3 gap-1.5 rounded-2xl border border-border bg-card p-1.5 [&>*:last-child]:col-span-3 sm:flex sm:flex-wrap sm:items-center sm:gap-1 sm:rounded-xl sm:p-1 sm:[&>*:last-child]:col-span-1"
+        buttonClassName="flex min-h-11 items-center justify-center rounded-xl px-2 py-2 text-center text-[13px] font-bold leading-tight sm:min-h-9 sm:whitespace-nowrap sm:rounded-lg sm:px-3 sm:py-1.5 sm:text-xs"
+      />
 
       <div className="flex items-stretch gap-2 sm:contents">
       {/* Custom Date Range */}
@@ -181,22 +256,13 @@ export function DashboardFilters({
             </div>
             <div className="border-t border-border pt-3">
               <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Atalhos</p>
-              <div className="grid grid-cols-2 gap-1.5">
-                {DATE_PRESETS.map(preset => (
-                  <button
-                    key={preset.label}
-                    onClick={() => { onDateRangeChange(applyDatePreset(preset)); setShowDatePicker(false) }}
-                    aria-pressed={activePreset?.label === preset.label}
-                    className={`flex min-h-11 items-center rounded-xl px-3 py-2 text-left text-[13px] font-semibold leading-tight transition-colors sm:min-h-9 sm:rounded-lg sm:text-xs ${
-                      activePreset?.label === preset.label
-                        ? 'bg-gradient-to-r from-[#ff5a00] to-[#ffa500] text-white'
-                        : 'text-foreground hover:bg-surface'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
+              <PresetGroup
+                activeLabel={activePreset?.label}
+                onSelect={preset => { onDateRangeChange(applyDatePreset(preset)); setShowDatePicker(false) }}
+                ariaLabel="Atalhos de período"
+                containerClassName="grid grid-cols-2 gap-1.5 rounded-2xl border border-border bg-card p-1.5"
+                buttonClassName="flex min-h-11 items-center rounded-xl px-3 py-2 text-left text-[13px] font-semibold leading-tight sm:min-h-9 sm:rounded-lg sm:text-xs"
+              />
             </div>
           </div>
         )}

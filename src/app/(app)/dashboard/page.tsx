@@ -5,6 +5,7 @@ import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { BadgeCard } from '@/components/BadgeCard'
 import { DashboardFilters } from './DashboardFilters'
+import { DashboardSkeleton } from './DashboardSkeleton'
 import { CheckCircle, Undo, Clock, AlertCircle, RefreshCw, XCircle, Ban, AlertTriangle, HelpCircle, TrendingUp } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { currency } from '@/lib/format'
@@ -272,24 +273,7 @@ export default function DashboardPage() {
   // Skeleton de página inteira só no carregamento inicial. Nas trocas de
   // filtro, mantém a tela (e o seletor aberto) e só atualiza os números.
   if (loading && !data) {
-    return (
-      <div className="space-y-6 animate-pulse tabular-nums" aria-busy="true" aria-label="Carregando dashboard">
-        <div className="flex items-center justify-end"><div className="h-10 w-32 rounded-xl bg-surface" /></div>
-        <div className="flex gap-2">{[...Array(7)].map((_, i) => <div key={i} className="h-9 w-20 rounded-lg bg-surface" />)}</div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <section className="lg:col-span-8 bg-card rounded-2xl p-6 border border-border min-h-[220px]">
-            <div className="h-3 w-32 bg-surface rounded mb-2" />
-            <div className="h-10 w-48 bg-surface rounded mb-4" />
-            <div className="grid grid-cols-3 gap-4 pt-4">{[...Array(3)].map((_, i) => <div key={i}><div className="h-3 w-20 bg-surface rounded mb-1" /><div className="h-6 w-16 bg-surface rounded" /></div>)}</div>
-          </section>
-          <div className="lg:col-span-4 bg-card rounded-2xl p-6 border border-border min-h-[220px]">
-            <div className="h-3 w-24 bg-surface rounded mb-2" /><div className="h-10 w-32 bg-surface rounded mb-4" /><div className="h-3 w-20 bg-surface rounded" />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">{[...Array(5)].map((_, i) => <div key={i} className="bg-card rounded-2xl p-4 border border-border h-28"><div className="h-3 w-20 bg-surface rounded mb-2" /><div className="h-7 w-16 bg-surface rounded" /></div>)}</div>
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">{[...Array(4)].map((_, i) => <div key={i} className="bg-card rounded-2xl p-5 border border-border h-64"><div className="h-4 w-32 bg-surface rounded mb-4" /><div className="space-y-3">{[...Array(5)].map((_, j) => <div key={j} className="h-8 bg-surface rounded" />)}</div></div>)}</div>
-      </div>
-    )
+    return <DashboardSkeleton />
   }
 
   if (error && !data) {
@@ -310,7 +294,7 @@ export default function DashboardPage() {
   }
 
   return (
-    <div className="space-y-6 tabular-nums">
+    <div className="flowyn-reveal space-y-6 tabular-nums">
       {/* Sync button + freshness of cached Meta data */}
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span className="text-[11px] font-semibold text-muted">

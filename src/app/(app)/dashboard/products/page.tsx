@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import type { LucideIcon } from 'lucide-react'
@@ -7,6 +8,7 @@ import { CopyUtmButton } from '@/components/CopyUtmButton'
 import { currency } from '@/lib/format'
 import { checkPlanLimit } from '@/lib/subscription'
 import { ToggleProductActive } from './ToggleProductActive'
+import { ProductsSkeleton } from './ProductsSkeleton'
 
 type ProductPlanRow = {
   price: string | number | null
@@ -29,7 +31,19 @@ function date(value: string | null) {
   return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' }).format(new Date(value))
 }
 
-export default async function ProductsPage() {
+// Carregar-e-revelar escopado nesta rota (Suspense, sem loading.tsx no
+// segmento para não vazar o skeleton para products/[id] e products/new):
+// enquanto os dados carregam, o skeleton glass ocupa a mesma geometria;
+// ao chegar, a seção revela com .flowyn-reveal (260ms).
+export default function ProductsPage() {
+  return (
+    <Suspense fallback={<ProductsSkeleton />}>
+      <ProductsContent />
+    </Suspense>
+  )
+}
+
+async function ProductsContent() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
@@ -83,7 +97,7 @@ export default async function ProductsPage() {
   const nearLimit = productLimit.plan === 'free' && productLimit.current > 0 && productLimit.current >= productLimit.max - 1
 
   return (
-    <section className="overflow-hidden rounded-[10px] bg-card px-4 py-4 sm:px-8 sm:py-8 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
+    <section className="flowyn-reveal overflow-hidden rounded-[10px] bg-card px-4 py-4 sm:px-8 sm:py-8 shadow-[0_1px_0_rgba(15,23,42,0.04)]">
       <div className="flex flex-col gap-6 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h2 className="text-2xl font-semibold text-foreground">Produtos</h2>
