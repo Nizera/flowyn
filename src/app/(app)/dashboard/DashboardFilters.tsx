@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { Calendar, ChevronDown, Check, X } from 'lucide-react'
+import { Calendar, ChevronDown, Check, Menu, X } from 'lucide-react'
 
 function todayBr(): string {
   return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
@@ -153,6 +153,7 @@ export function DashboardFilters({
   onCampaignsChange,
   campaigns,
 }: DashboardFiltersProps) {
+  const [mobileOpen, setMobileOpen] = useState(false)
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [showCampaignPicker, setShowCampaignPicker] = useState(false)
   // Seleção em rascunho enquanto o seletor está aberto: marcar/desmarcar
@@ -161,6 +162,8 @@ export function DashboardFilters({
   const [draftCampaigns, setDraftCampaigns] = useState<Set<string> | null>(selectedCampaigns)
   const dateRef = useRef<HTMLDivElement>(null)
   const campaignRef = useRef<HTMLDivElement>(null)
+  const mobileTriggerRef = useRef<HTMLButtonElement>(null)
+  const mobileCloseRef = useRef<HTMLButtonElement>(null)
 
   function toggleCampaignPicker() {
     if (!showCampaignPicker) {
@@ -176,6 +179,31 @@ export function DashboardFilters({
     setShowCampaignPicker(false)
   }
 
+  function openMobileFilters() {
+    // O rascunho de campanhas parte da seleção aplicada, como no seletor desktop.
+    setDraftCampaigns(selectedCampaigns ? new Set(selectedCampaigns) : null)
+    setMobileOpen(true)
+  }
+
+  function closeMobileFilters() {
+    setMobileOpen(false)
+    mobileTriggerRef.current?.focus()
+  }
+
+  function confirmMobileFilters() {
+    // Período/preset já aplicam na hora; campanhas em rascunho aplicam aqui.
+    if (campaigns.length > 0) {
+      onCampaignsChange(draftCampaigns && draftCampaigns.size > 0 ? draftCampaigns : null)
+    }
+    closeMobileFilters()
+  }
+
+  function clearFilters() {
+    onDateRangeChange(getDefaultDateRange())
+    onCampaignsChange(null)
+    setDraftCampaigns(null)
+  }
+
   function cancelCampaigns() {
     setDraftCampaigns(selectedCampaigns ? new Set(selectedCampaigns) : null)
     setShowCampaignPicker(false)
@@ -187,7 +215,11 @@ export function DashboardFilters({
       if (campaignRef.current && !campaignRef.current.contains(e.target as Node)) setShowCampaignPicker(false)
     }
     function handleEscape(e: KeyboardEvent) {
-      if (e.key === 'Escape') { setShowDatePicker(false); setShowCampaignPicker(false) }
+      if (e.key === 'Escape') {
+        setShowDatePicker(false)
+        setShowCampaignPicker(false)
+        setMobileOpen(false)
+      }
     }
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('keydown', handleEscape)
@@ -197,6 +229,15 @@ export function DashboardFilters({
     }
   }, [])
 
+  // Painel mobile aberto: trava a rolagem do fundo e foca o botão fechar.
+  useEffect(() => {
+    if (!mobileOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    mobileCloseRef.current?.focus()
+    return () => { document.body.style.overflow = previousOverflow }
+  }, [mobileOpen])
+
   const activePreset = DATE_PRESETS.find(p => {
     const applied = applyDatePreset(p)
     return applied.from === dateRange.from && applied.to === dateRange.to
@@ -204,9 +245,199 @@ export function DashboardFilters({
 
   const hasCampaignFilter = selectedCampaigns !== null && selectedCampaigns.size > 0
   const hasDraftFilter = draftCampaigns !== null && draftCampaigns.size > 0
+  const canClear = hasCampaignFilter || activePreset === undefined
+  const periodSummary = activePreset?.label ?? formatDateRange(dateRange.from, dateRange.to)
+
+  function renderCampaignOptions(listClassName: string) {
+    return (
+      <div className={listClassName}>
+        <button
+          aria-pressed={!hasDraftFilter}
+          onClick={() => setDraftCampaigns(null)}
+          className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
+        >
+          <span className={`w-4 h-4 rounded border flex items-center justify-center ${
+            !hasDraftFilter ? 'bg-orange-500 border-orange-500' : 'border-border'
+          }`}>
+            {!hasDraftFilter && <Check className="w-3 h-3 text-white" />}
+          </span>
+          Todas as campanhas
+        </button>
+        <div className="border-t border-border my-1" />
+        {campaigns.map(c => {
+          const isSelected = draftCampaigns?.has(c.campaign_id) ?? false
+          return (
+            <button
+              key={c.campaign_id}
+              onClick={() => {
+                const next = new Set<string>(draftCampaigns ?? [])
+                if (isSelected) {
+                  next.delete(c.campaign_id)
+                } else {
+                  next.add(c.campaign_id)
+                }
+                setDraftCampaigns(next.size > 0 ? next : null)
+              }}
+              aria-pressed={isSelected}
+              title={c.name || c.campaign_id}
+              className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
+            >
+              <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                isSelected ? 'bg-orange-500 border-orange-500' : 'border-border'
+              }`}>
+                {isSelected && <Check className="w-3 h-3 text-white" />}
+              </span>
+              <span className="truncate">{c.name || c.campaign_id}</span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
+
+  function renderDateInputs(idPrefix: string) {
+    return (
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
+        <div className="min-w-0">
+          <label htmlFor={`${idPrefix}-date-from`} className="mb-1.5 block text-xs font-semibold text-muted">De</label>
+          <input
+            id={`${idPrefix}-date-from`}
+            type="date"
+            value={dateRange.from}
+            onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, from: e.target.value }) }}
+            className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
+          />
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`${idPrefix}-date-to`} className="mb-1.5 block text-xs font-semibold text-muted">Até</label>
+          <input
+            id={`${idPrefix}-date-to`}
+            type="date"
+            value={dateRange.to}
+            onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, to: e.target.value }) }}
+            className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
+          />
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
+    <>
+      {/* Celular: filtros atrás de um botão tipo menu hambúrguer, para o
+          dashboard ficar limpo. O resumo mostra o período vigente e o
+          badge indica filtro de campanhas ativo. */}
+      <button
+        ref={mobileTriggerRef}
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={mobileOpen}
+        aria-controls="dashboard-filters-sheet"
+        onClick={openMobileFilters}
+        className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-border bg-card px-3 py-2 text-left transition-colors hover:bg-surface sm:hidden"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff5a00] to-[#ffa500] text-white shadow-[0_8px_20px_rgba(255,106,0,0.30)]">
+          <Menu className="h-5 w-5" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold leading-tight text-foreground">Filtros</span>
+          <span className="block truncate text-xs font-medium text-muted">
+            {periodSummary}
+            {hasCampaignFilter ? ` · ${selectedCampaigns.size} campanha${selectedCampaigns.size > 1 ? 's' : ''}` : ''}
+          </span>
+        </span>
+        {hasCampaignFilter && (
+          <span className="flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-[#ff5a00] to-[#ffa500] px-1.5 text-[11px] font-black text-white">
+            {selectedCampaigns.size}
+          </span>
+        )}
+        <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+      </button>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-[70] sm:hidden">
+          <button
+            type="button"
+            aria-label="Fechar filtros"
+            onClick={closeMobileFilters}
+            className="flowyn-filter-overlay absolute inset-0 h-full w-full bg-[#020617]/60 backdrop-blur-[2px]"
+          />
+          <div
+            id="dashboard-filters-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Filtros do dashboard"
+            className="flowyn-filter-sheet flowyn-glass-popover absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl border-t border-border bg-card shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 pb-3 pt-4">
+              <div>
+                <h2 className="text-base font-black italic text-foreground">Filtros</h2>
+                <p className="text-xs font-medium text-muted">{periodSummary}</p>
+              </div>
+              <button
+                ref={mobileCloseRef}
+                type="button"
+                aria-label="Fechar filtros"
+                onClick={closeMobileFilters}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-foreground transition-colors hover:bg-surface-elevated"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <p className="mb-2 text-xs font-bold text-muted">Período</p>
+              <PresetGroup
+                activeLabel={activePreset?.label}
+                onSelect={preset => onDateRangeChange(applyDatePreset(preset))}
+                ariaLabel="Período"
+                containerClassName="grid grid-cols-3 gap-1.5 rounded-2xl border border-border bg-card p-1.5 [&>*:last-child]:col-span-3"
+                buttonClassName="flex min-h-11 items-center justify-center rounded-xl px-2 py-2 text-center text-[13px] font-bold leading-tight"
+              />
+
+              <p className="mb-2 mt-5 text-xs font-bold text-muted">Período personalizado</p>
+              {renderDateInputs('dashboard-mobile')}
+
+              {campaigns.length > 0 && (
+                <>
+                  <p className="mb-2 mt-5 text-xs font-bold text-muted">Campanhas</p>
+                  <div className="overflow-hidden rounded-2xl border border-border bg-card">
+                    {renderCampaignOptions('max-h-56 overflow-y-auto py-1')}
+                  </div>
+                  <p className="mt-2 text-[11px] font-semibold text-muted">
+                    {hasDraftFilter
+                      ? `${draftCampaigns.size} selecionada${draftCampaigns.size > 1 ? 's' : ''} — aplica ao tocar em Ver resultados`
+                      : 'Todas as campanhas'}
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+              {canClear && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="flex min-h-12 shrink-0 items-center gap-1 rounded-xl px-3 text-sm font-bold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-400"
+                >
+                  <X className="h-4 w-4" />
+                  Limpar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={confirmMobileFilters}
+                className="min-h-12 flex-1 rounded-xl bg-gradient-to-r from-[#ff5a00] to-[#ffa500] px-4 text-sm font-black text-white shadow-[0_10px_24px_rgba(255,106,0,0.30)] transition-opacity hover:opacity-90"
+              >
+                Ver resultados
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Desktop/tablet: filtros inline, como antes */}
+      <div className="hidden sm:flex sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
       {/* Date Presets */}
       <PresetGroup
         activeLabel={activePreset?.label}
@@ -232,28 +463,7 @@ export function DashboardFilters({
         {showDatePicker && (
           <div role="dialog" aria-label="Período personalizado" className="flowyn-glass-popover absolute left-0 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-xl max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:w-auto sm:w-80 sm:p-5">
             <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Período personalizado</p>
-            <div className="mb-5 grid grid-cols-1 gap-3 min-[420px]:grid-cols-2">
-              <div className="min-w-0">
-                <label htmlFor="dashboard-date-from" className="mb-1.5 block text-xs font-semibold text-muted">De</label>
-                <input
-                  id="dashboard-date-from"
-                  type="date"
-                  value={dateRange.from}
-                  onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, from: e.target.value }) }}
-                  className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
-                />
-              </div>
-              <div className="min-w-0">
-                <label htmlFor="dashboard-date-to" className="mb-1.5 block text-xs font-semibold text-muted">Até</label>
-                <input
-                  id="dashboard-date-to"
-                  type="date"
-                  value={dateRange.to}
-                  onChange={e => { if (e.target.value) onDateRangeChange({ ...dateRange, to: e.target.value }) }}
-                  className="h-12 w-full rounded-xl border border-border bg-background/70 px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-orange-500 sm:h-10 sm:rounded-lg sm:text-sm"
-                />
-              </div>
-            </div>
+            <div className="mb-5">{renderDateInputs('dashboard')}</div>
             <div className="border-t border-border pt-3">
               <p className="text-[10px] font-bold text-muted uppercase tracking-wider mb-2">Atalhos</p>
               <PresetGroup
@@ -293,48 +503,7 @@ export function DashboardFilters({
           </button>
           {showCampaignPicker && (
             <div role="dialog" aria-label="Selecionar campanhas" className="flowyn-glass-popover absolute right-0 top-full z-50 mt-2 w-[calc(100vw-2rem)] max-w-sm overflow-hidden rounded-2xl border border-border bg-card shadow-xl max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:w-auto sm:left-0 sm:right-auto sm:w-72">
-              <div className="py-2 max-h-64 overflow-y-auto">
-                <button
-                  aria-pressed={!hasDraftFilter}
-                  onClick={() => setDraftCampaigns(null)}
-                  className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
-                >
-                  <span className={`w-4 h-4 rounded border flex items-center justify-center ${
-                    !hasDraftFilter ? 'bg-orange-500 border-orange-500' : 'border-border'
-                  }`}>
-                    {!hasDraftFilter && <Check className="w-3 h-3 text-white" />}
-                  </span>
-                  Todas as campanhas
-                </button>
-                <div className="border-t border-border my-1" />
-                {campaigns.map(c => {
-                  const isSelected = draftCampaigns?.has(c.campaign_id) ?? false
-                  return (
-                    <button
-                      key={c.campaign_id}
-                      onClick={() => {
-                        const next = new Set<string>(draftCampaigns ?? [])
-                        if (isSelected) {
-                          next.delete(c.campaign_id)
-                        } else {
-                          next.add(c.campaign_id)
-                        }
-                        setDraftCampaigns(next.size > 0 ? next : null)
-                      }}
-                      aria-pressed={isSelected}
-                      title={c.name || c.campaign_id}
-                      className="flex min-h-11 w-full items-center gap-2 px-4 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface"
-                    >
-                      <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                        isSelected ? 'bg-orange-500 border-orange-500' : 'border-border'
-                      }`}>
-                        {isSelected && <Check className="w-3 h-3 text-white" />}
-                      </span>
-                      <span className="truncate">{c.name || c.campaign_id}</span>
-                    </button>
-                  )
-                })}
-              </div>
+              {renderCampaignOptions('py-2 max-h-64 overflow-y-auto')}
               <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2.5">
                 <span className="text-[11px] font-semibold text-muted">
                   {hasDraftFilter
@@ -362,12 +531,9 @@ export function DashboardFilters({
       )}
 
       {/* Clear filters */}
-      {(hasCampaignFilter || activePreset === undefined) && (
+      {canClear && (
         <button
-          onClick={() => {
-            onDateRangeChange(getDefaultDateRange())
-            onCampaignsChange(null)
-          }}
+          onClick={clearFilters}
           className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-[13px] font-bold text-rose-700 transition-colors hover:bg-rose-500/10 dark:text-rose-400 sm:min-h-9 sm:rounded-lg sm:px-2 sm:py-1.5 sm:text-xs"
         >
           <X className="w-3 h-3" />
@@ -375,6 +541,7 @@ export function DashboardFilters({
         </button>
       )}
       </div>
-    </div>
+      </div>
+    </>
   )
 }
