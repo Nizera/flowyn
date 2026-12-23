@@ -1,7 +1,7 @@
 import { ImageResponse } from 'next/og';
 import { BRAND_SYMBOL_DATA_URI } from './brand-symbol';
 
-// Azul-noite exato da arte oficial do ícone.
+// Azul-noite exato (amostrado da arte oficial) da arte oficial do ícone.
 export const BRAND_NAVY = '#010c23';
 
 /**
