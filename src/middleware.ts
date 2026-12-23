@@ -14,6 +14,9 @@ export async function middleware(req: NextRequest) {
   if (publicRoutes.has(pathname)) return NextResponse.next()
   if (pathname.startsWith('/_next/')) return NextResponse.next()
   if (pathname.startsWith('/brand/')) return NextResponse.next()
+  // Ícones/imagem OG gerados (convenções do Next) e manifest precisam ser
+  // públicos: prévia de link e PWA buscam sem sessão.
+  if (['/manifest.json', '/opengraph-image', '/twitter-image', '/icon', '/apple-icon', '/favicon.ico'].includes(pathname)) return NextResponse.next()
   if (pathname.startsWith('/checkout/')) return NextResponse.next()
   if (pathname.startsWith('/webhook/')) return NextResponse.next()
   if (pathname === '/api/wa/evolution/webhook' && req.method === 'POST') return NextResponse.next()

@@ -43,14 +43,9 @@ export const metadata: Metadata = {
     title: "Flowyn — Checkout para infoprodutores",
     description: "Checkout transparente, entrega automatica, sem taxa por venda. R$ 97/mes.",
   },
-  icons: {
-    icon: [
-      { url: "/brand/favicon-16.png", sizes: "16x16", type: "image/png" },
-      { url: "/brand/favicon-32.png", sizes: "32x32", type: "image/png" },
-      { url: "/brand/favicon.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/brand/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
-  },
+  // Ícones e imagem de compartilhamento: convenções de arquivo do Next
+  // (src/app/icon.tsx, apple-icon.tsx, opengraph-image.tsx, twitter-image.tsx),
+  // gerados com fundo azul-noite full-bleed e símbolo centralizado.
   manifest: "/manifest.json",
 };
 
