@@ -574,3 +574,12 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   .flowyn-glass .flowyn-filter-sheet,
   .flowyn-glass .flowyn-filter-overlay { animation: none; }
 }
+/* Portal do sheet de filtros (body): mantém os tokens dos 2 temas, mas sem
+   o fundo aurora do shell e fixo na viewport, acima de header/sidebar.
+   Sem isso, o position:relative + background do .flowyn-glass venceriam o
+   fixed do Tailwind (CSS sem layer ganha de utility em layer). */
+.flowyn-glass.flowyn-filter-portal {
+  position: fixed;
+  inset: 0;
+  background: none;
+}

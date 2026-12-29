@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Calendar, ChevronDown, Check, Menu, X } from 'lucide-react'
 
 function todayBr(): string {
@@ -232,10 +233,15 @@ export function DashboardFilters({
   // Painel mobile aberto: trava a rolagem do fundo e foca o botão fechar.
   useEffect(() => {
     if (!mobileOpen) return
-    const previousOverflow = document.body.style.overflow
+    const previousBodyOverflow = document.body.style.overflow
+    const previousHtmlOverflow = document.documentElement.style.overflow
     document.body.style.overflow = 'hidden'
+    document.documentElement.style.overflow = 'hidden'
     mobileCloseRef.current?.focus()
-    return () => { document.body.style.overflow = previousOverflow }
+    return () => {
+      document.body.style.overflow = previousBodyOverflow
+      document.documentElement.style.overflow = previousHtmlOverflow
+    }
   }, [mobileOpen])
 
   const activePreset = DATE_PRESETS.find(p => {
@@ -354,8 +360,11 @@ export function DashboardFilters({
         <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
       </button>
 
-      {mobileOpen && (
-        <div className="fixed inset-0 z-[70] sm:hidden">
+      {/* Portal no body: dentro da barra sticky com backdrop-blur do
+          dashboard, o fixed ficava preso à barra (containing block) e o
+          z-index confinado abaixo do header — sheet cortado no celular. */}
+      {mobileOpen && createPortal(
+        <div className="flowyn-glass flowyn-filter-portal fixed inset-0 z-[90] sm:hidden">
           <button
             type="button"
             aria-label="Fechar filtros"
@@ -367,7 +376,7 @@ export function DashboardFilters({
             role="dialog"
             aria-modal="true"
             aria-label="Filtros do dashboard"
-            className="flowyn-filter-sheet flowyn-glass-popover absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl border-t border-border bg-card shadow-2xl"
+            className="flowyn-filter-sheet flowyn-glass-popover absolute inset-x-0 bottom-0 flex max-h-[min(92dvh,calc(100dvh-1rem))] flex-col overflow-hidden rounded-t-3xl border-t border-border bg-card shadow-2xl"
           >
             <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 pb-3 pt-4">
               <div>
@@ -385,7 +394,7 @@ export function DashboardFilters({
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
               <p className="mb-2 text-xs font-bold text-muted">Período</p>
               <PresetGroup
                 activeLabel={activePreset?.label}
@@ -433,7 +442,8 @@ export function DashboardFilters({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Desktop/tablet: filtros inline, como antes */}
