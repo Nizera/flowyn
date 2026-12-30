@@ -25,6 +25,36 @@ export function isStripeUsdEnabled(
   return env.STRIPE_USD_ENABLED === 'true'
 }
 
+export type PaymentProvider = 'asaas' | 'stripe'
+
+/**
+ * Regra aprovada: a moeda do plano escolhe o provedor.
+ * Real cobra pelo Asaas; dólar cobra pelo Stripe. Nunca o contrário.
+ */
+export function providerForCurrency(currency: CurrencyCode): PaymentProvider {
+  return currency === 'USD' ? 'stripe' : 'asaas'
+}
+
+/** Aviso simples mostrado abaixo do seletor de moeda na criação do plano. */
+export function providerNoticeForCurrency(currency: CurrencyCode): string {
+  return currency === 'USD'
+    ? 'Pagamentos em dólar serão processados pelo Stripe.'
+    : 'Pagamentos em real serão processados pelo Asaas.'
+}
+
+/**
+ * Plano em dólar só pode ser criado com a venda em dólar ligada.
+ * Com a flag desligada, só real. Valor fora da v1 nunca cria.
+ */
+export function canCreatePlanWithCurrency(
+  currency: unknown,
+  env: Record<string, string | undefined> = process.env,
+): currency is CurrencyCode {
+  if (!isSupportedCurrency(currency)) return false
+  if (currency === 'USD') return isStripeUsdEnabled(env)
+  return true
+}
+
 const LOCALE_BY_CURRENCY: Record<CurrencyCode, string> = {
   BRL: 'pt-BR',
   USD: 'es',
