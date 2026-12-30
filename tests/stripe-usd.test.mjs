@@ -33,3 +33,32 @@ test('formata centavos por moeda sem float', () => {
   assert.throws(() => formatMoneyCents(Number.NaN, 'USD'))
   assert.throws(() => formatMoneyCents(100, 'EUR'))
 })
+
+import {
+  providerForCurrency,
+  providerNoticeForCurrency,
+  canCreatePlanWithCurrency,
+} from '../src/lib/stripe-usd.ts'
+
+test('moeda escolhe o provedor e o aviso é simples', () => {
+  assert.equal(providerForCurrency('BRL'), 'asaas')
+  assert.equal(providerForCurrency('USD'), 'stripe')
+  assert.equal(
+    providerNoticeForCurrency('USD'),
+    'Pagamentos em dólar serão processados pelo Stripe.',
+  )
+  assert.equal(
+    providerNoticeForCurrency('BRL'),
+    'Pagamentos em real serão processados pelo Asaas.',
+  )
+})
+
+test('plano USD só nasce com a flag ligada', () => {
+  assert.equal(canCreatePlanWithCurrency('BRL', {}), true)
+  assert.equal(canCreatePlanWithCurrency('USD', {}), false)
+  assert.equal(canCreatePlanWithCurrency('USD', { STRIPE_USD_ENABLED: 'false' }), false)
+  assert.equal(canCreatePlanWithCurrency('USD', { STRIPE_USD_ENABLED: 'true' }), true)
+  assert.equal(canCreatePlanWithCurrency('EUR', { STRIPE_USD_ENABLED: 'true' }), false)
+  assert.equal(canCreatePlanWithCurrency(undefined, {}), false)
+  assert.equal(canCreatePlanWithCurrency(null, {}), false)
+})

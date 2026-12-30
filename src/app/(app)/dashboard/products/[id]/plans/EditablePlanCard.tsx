@@ -9,6 +9,7 @@ interface Plan {
   id: string
   name: string
   price: number
+  currency?: string | null
   plan_identifier: string | null
   billing_type?: string | null
   billing_cycle?: string | null
@@ -139,9 +140,14 @@ export function EditablePlanCard({ plan, productId }: { plan: Plan; productId: s
       <div className="flex w-full items-center justify-between gap-4 md:w-auto md:justify-end md:gap-6">
         <div className="text-left md:text-right">
           <span className="text-xl font-extrabold text-foreground">
-            {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(plan.price)}
+            {new Intl.NumberFormat('pt-BR', { style: 'currency', currency: plan.currency === 'USD' ? 'USD' : 'BRL' }).format(plan.price)}
           </span>
           <span className="ml-1 text-xs font-medium text-muted">{plan.billing_type === 'recurring' ? getCycleSuffix(plan.billing_cycle) : 'unico'}</span>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {plan.currency === 'USD'
+              ? 'Pagamentos em dólar serão processados pelo Stripe.'
+              : 'Pagamentos em real serão processados pelo Asaas.'}
+          </p>
         </div>
 
         <div className="flex items-center gap-2">

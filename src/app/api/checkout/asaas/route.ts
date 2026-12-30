@@ -23,6 +23,7 @@ type PlanRow = {
   id: string
   name: string
   price: number
+  currency: string | null
   billing_type: string
   billing_cycle: string | null
   product: PlanProduct
@@ -172,6 +173,12 @@ export async function POST(req: NextRequest) {
     }
 
     const product = plan.product
+
+    // A moeda escolhe o provedor: plano em dólar cobra pelo Stripe,
+    // nunca pelo Asaas em real.
+    if (plan.currency === 'USD') {
+      return NextResponse.json({ error: 'Checkout indisponivel para este plano.' }, { status: 404 })
+    }
 
     if (plan.billing_type === 'recurring' && !customerPhone) {
       return NextResponse.json({ error: 'Informe o telefone para assinaturas.' }, { status: 400 })

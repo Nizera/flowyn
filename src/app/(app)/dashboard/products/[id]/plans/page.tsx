@@ -7,11 +7,14 @@ import { getPlatformAccess } from '@/lib/platform-access'
 import { decryptApiKey } from '@/lib/encryption'
 import { EditablePlanCard } from './EditablePlanCard'
 import { PlanPixelSection } from './PlanPixelSection'
+import { PlanCurrencyField } from './PlanCurrencyField'
+import { canCreatePlanWithCurrency, isStripeUsdEnabled } from '@/lib/stripe-usd'
 
 type PlanRow = {
   id: string
   name: string
   price: number
+  currency: string | null
   billing_type: string
   billing_cycle: string | null
   plan_identifier: string | null
@@ -70,8 +73,14 @@ export default async function PlansPage(props: { params: Promise<{ id: string }>
     const price = formData.get('price') as string
     const billingType = formData.get('billing_type') as string
     const billingCycle = formData.get('billing_cycle') as string || 'MONTHLY'
+    const currency = formData.get('currency')
 
     if (!name || !price) return
+    // A moeda escolhe o provedor: real no Asaas, dólar no Stripe.
+    // Plano em dólar só nasce com a venda em dólar ligada, e a v1 do
+    // Stripe é preço único (sem recorrência).
+    if (!canCreatePlanWithCurrency(currency)) return
+    if (currency === 'USD' && billingType === 'recurring') return
 
     const priceNum = parseFloat(price)
     if (isNaN(priceNum) || priceNum < 5) return
@@ -88,6 +97,7 @@ export default async function PlansPage(props: { params: Promise<{ id: string }>
         product_id: productId,
         name,
         price: priceNum,
+        currency,
         billing_type: billingType === 'recurring' ? 'recurring' : 'one_time',
         billing_cycle: billingType === 'recurring' ? billingCycle : 'MONTHLY',
       })
@@ -114,13 +124,14 @@ export default async function PlansPage(props: { params: Promise<{ id: string }>
       <div className="mt-10 max-w-6xl">
         <div className="grid border-y border-border md:grid-cols-[240px_1fr]">
           <RowTitle title="Novo plano" description="Adicione uma oferta de pagamento." />
-          <form action={createPlan} className="grid gap-5 py-6 md:pl-8 lg:grid-cols-[1fr_180px_150px_150px_auto] lg:items-end">
+          <form action={createPlan} className="grid gap-5 py-6 md:pl-8 lg:grid-cols-[1fr_160px_180px_150px_150px_auto] lg:items-start">
             <Field label="Nome do plano">
               <input name="name" required className={inputClass} placeholder="Acesso Completo" />
             </Field>
             <Field label="Preco">
               <input name="price" type="number" min="5" step="0.01" required className={inputClass} placeholder="97.00" />
             </Field>
+            <PlanCurrencyField stripeUsdEnabled={isStripeUsdEnabled()} />
             <Field label="Tipo">
               <select name="billing_type" className={inputClass} defaultValue="one_time">
                 <option value="one_time">Preco unico</option>
@@ -135,7 +146,7 @@ export default async function PlansPage(props: { params: Promise<{ id: string }>
                 <option value="ANNUALLY">Anual</option>
               </select>
             </Field>
-            <button type="submit" disabled={!access.allowed} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 text-sm font-semibold text-white transition hover:from-orange-600 hover:to-amber-600 disabled:cursor-not-allowed disabled:opacity-50">
+            <button type="submit" disabled={!access.allowed} className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 lg:mt-7 text-sm font-semibold text-white transition hover:from-orange-600 hover:to-amber-600 disabled:cursor-not-allowed disabled:opacity-50">
               <Save className="h-4 w-4" />
               Adicionar
             </button>
